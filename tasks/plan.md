@@ -248,12 +248,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 12: Evaluasi Metrik Ilmiah, Kalibrasi Confidence (ECE) & Ekspor ONNX (`04_ablation_ece_and_onnx_export.ipynb`)
 **Description:** Membangun helper `ml_colab/scripts/calibration_ece.py` dan **Notebook 04** untuk menghitung matriks kebingungan, mIoU/F1 per kelas, optimasi **Temperature Scaling** (*Expected Calibration Error* sebelum vs sesudah kalibrasi), ekspor model ke **`models/galodo_seg.onnx`** (opset stabil untuk ONNX Runtime & Hailo DFC), dan generasi otomatis `models/model_manifest.json`.
 **Acceptance criteria:**
-- [ ] `calibration_ece.py` lolos *unit test* perhitungan ECE dan penurunan NLL via Temperature Scaling.
-- [ ] Notebook memverifikasi kesamaan output PyTorch FP32 vs ONNX (`np.allclose` dalam toleransi $10^{-3}$) sebelum menyimpannya sebagai artefak siap unduh.
-- [ ] Menghasilkan `model_manifest.json` lengkap berisi suhu kalibrasi $T$, ukuran input, normalisasi, dan versi model.
+- [x] `calibration_ece.py` lolos *unit test* perhitungan ECE dan penurunan NLL via Temperature Scaling.
+- [x] Notebook memverifikasi kesamaan output PyTorch FP32 vs ONNX (`np.allclose` dalam toleransi $10^{-3}$) sebelum menyimpannya sebagai artefak siap unduh.
+- [x] Menghasilkan `model_manifest.json` lengkap berisi suhu kalibrasi $T$, ukuran input, normalisasi, dan versi model.
 **Verification:**
-- [ ] Tests pass: `pytest tests/unit/test_calibration_ece.py -v`
-- [ ] Manual check: Pastikan file `galodo_seg.onnx` hasil ekspor berukuran < 25 MB.
+- [x] Tests pass: `pytest tests/unit/test_calibration_ece.py -v`
+- [x] Manual check: Pastikan file `galodo_seg.onnx` hasil ekspor berukuran < 25 MB.
 **Dependencies:** Task 11
 **Files likely touched:**
 - `ml_colab/scripts/calibration_ece.py`, `ml_colab/notebooks/04_ablation_ece_and_onnx_export.ipynb`, `tests/unit/test_calibration_ece.py`
