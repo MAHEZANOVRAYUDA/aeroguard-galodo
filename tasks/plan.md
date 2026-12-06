@@ -178,13 +178,13 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 8: Offline Web-GIS Dashboard MVP (React + Vite + Tailwind + MapLibre GL JS)
 **Description:** Membangun antarmuka *Map-First* di `frontend/` dengan arsitektur Feature-Sliced Design ringan: kanvas **MapLibre GL JS** (mendukung PMTiles offline Sumatera Barat + fallback grid offline), layer poligon GeoJSON berwarna per 6 kelas Galodo, penanda jalan terputus, panel ringkasan misi + foto bukti udara, tombol simulasi ingest, toggle tema Sunlight/Posko, dan **6 UI States Matrix** lengkap.
 **Acceptance criteria:**
-- [ ] `npm run build` menghasilkan *static bundle* ringan di `frontend/dist/` yang langsung tersaji oleh FastAPI di `http://127.0.0.1:8000/` tanpa memerlukan server Node.js saat produksi/RPi.
-- [ ] Seluruh 6 UI States (*Ideal, Empty, Loading Skeleton, Error RFC 7807, Overflow truncation, Optimistic*) terimplementasi dan diuji pada viewport mobile (360px) dan desktop.
-- [ ] Klik poligon di peta menampilkan detail luas ($\text{m}^2$), confidence terkalibrasi, nama jalan terdampak, dan gambar *overlay* udara.
+- [x] `npm run build` menghasilkan *static bundle* ringan di `frontend/dist/` yang langsung tersaji oleh FastAPI di `http://127.0.0.1:8000/` tanpa memerlukan server Node.js saat produksi/RPi.
+- [x] Seluruh 6 UI States (*Ideal, Empty, Loading Skeleton, Error RFC 7807, Overflow truncation, Optimistic*) terimplementasi dan diuji pada viewport mobile (360px) dan desktop.
+- [x] Klik poligon di peta menampilkan detail luas ($\text{m}^2$), confidence terkalibrasi, nama jalan terdampak, dan gambar *overlay* udara.
 **Verification:**
-- [ ] Build succeeds: `cd frontend; npm run build`
-- [ ] Tests pass: `cd frontend; npm run test -- --run`
-- [ ] Manual check: Buka `http://127.0.0.1:8000`, unggah video simulasi Sumbar, dan verifikasi peta poligon muncul mulus tanpa akses internet.
+- [x] Build succeeds: `cd frontend; npm run build`
+- [x] Tests pass: `cd frontend; npm run test -- --run`
+- [x] Manual check: Buka `http://127.0.0.1:8000`, unggah video simulasi Sumbar, dan verifikasi peta poligon muncul mulus tanpa akses internet.
 **Dependencies:** Task 7
 **Files likely touched:**
 - `frontend/package.json`, `frontend/vite.config.ts`, `frontend/src/app/*`, `frontend/src/pages/MissionMapPage.tsx`, `frontend/src/features/map/*`, `frontend/src/shared/api/client.ts`
@@ -193,9 +193,9 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 ---
 
 ### Checkpoint 3 — Fase 1 MVP End-to-End Siap Demo ke Dosen! (Setelah Tasks 7–8)
-- [ ] Seluruh test Python & Frontend lulus; `frontend/dist/` terpasang dan tersaji oleh FastAPI.
-- [ ] Demo lengkap berjalan mulus di Laptop Windows dalam mode *airplane/offline* (video simulasi → poligon GeoJSON Sumbar tampil di Web-GIS).
-- [ ] Commit git atomik: `feat(webgis): fastapi local api and offline maplibre react dashboard mvp`.
+- [x] Seluruh test Python & Frontend lulus; `frontend/dist/` terpasang dan tersaji oleh FastAPI.
+- [x] Demo lengkap berjalan mulus di Laptop Windows dalam mode *airplane/offline* (video simulasi → poligon GeoJSON Sumbar tampil di Web-GIS).
+- [x] Commit git atomik: `feat(webgis): fastapi local api and offline maplibre react dashboard mvp`.
 
 ---
 
