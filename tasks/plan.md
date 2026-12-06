@@ -234,10 +234,10 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 11: Notebook Fine-Tuning Domain Tropis & Studi Ablasi CLAHE (`03_finetune_clahe_sumbar_galodo.ipynb`)
 **Description:** Membangun **Notebook 03** siap *Run All* untuk melakukan *fine-tuning* dari bobot baseline (mendukung penambahan folder dataset lokal `Sumbar-Galodo-UAV` dari ekspor CVAT/Label Studio saat sudah tersedia) serta menjalankan **Ablasi 1: Tanpa CLAHE vs Dengan CLAHE-LAB** secara terukur.
 **Acceptance criteria:**
-- [ ] Notebook otomatis mendeteksi apakah folder data lokal Sumbar sudah diisi; jika belum, tetap bisa menjalankan eksperimen ablasi CLAHE-LAB pada subset uji cuaca gelap/mendung.
-- [ ] Menghasilkan tabel komparasi CSV & grafik batang mIoU dan F1 per kelas (Tanpa CLAHE vs Dengan CLAHE-LAB) siap masuk naskah jurnal.
+- [x] Notebook otomatis mendeteksi apakah folder data lokal Sumbar sudah diisi; jika belum, tetap bisa menjalankan eksperimen ablasi CLAHE-LAB pada subset uji cuaca gelap/mendung.
+- [x] Menghasilkan tabel komparasi CSV & grafik batang mIoU dan F1 per kelas (Tanpa CLAHE vs Dengan CLAHE-LAB) siap masuk naskah jurnal.
 **Verification:**
-- [ ] Manual check: Verifikasi skrip pra-pemrosesan CLAHE di Notebook 03 identik parameter-nya (`clipLimit=2.0, tileGridSize=(8,8)`) dengan `edge/adapters/cv_preprocess.py` (mencegah *train-serve skew*!).
+- [x] Manual check: Verifikasi skrip pra-pemrosesan CLAHE di Notebook 03 identik parameter-nya (`clipLimit=2.0, tileGridSize=(8,8)`) dengan `edge/adapters/cv_preprocess.py` (mencegah *train-serve skew*!).
 **Dependencies:** Task 3, Task 10
 **Files likely touched:**
 - `ml_colab/notebooks/03_finetune_clahe_sumbar_galodo.ipynb`
