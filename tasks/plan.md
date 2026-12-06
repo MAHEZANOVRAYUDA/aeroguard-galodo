@@ -123,12 +123,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 5: Hardware Abstraction Layer (HAL) — ONNX, Mock & Hailo Adapter + Manifest
 **Description:** Mengimplementasikan `BaseInferenceEngine`, `OnnxInferenceEngine` (CUDA/CPU untuk laptop + dukungan *Temperature Scaling* dari `models/model_manifest.json`), `HailoInferenceEngine` (`PyHailoRT` siap pakai di RPi 5 dengan *graceful degradation* ke CPU jika NPU gagal), `MockInferenceEngine`, dan `InferenceFactory`.
 **Acceptance criteria:**
-- [ ] Pergantian `INFERENCE_BACKEND=mock|onnx|hailo` di `.env` menukar engine secara transparan tanpa mengubah kode pemanggil.
-- [ ] `OnnxInferenceEngine` berhasil memuat model ONNX segmentasi ringan (pretrained sementara untuk MVP) dan mengembalikan `SegmentationOutput` dengan `class_mask` (0..5), `confidence_map` terkalibrasi, dan `inference_ms`.
-- [ ] `HailoInferenceEngine` lulus *static import guard* di Windows (tidak error saat `hailo_platform` belum terinstal di laptop) dan memiliki *fallback* aman.
+- [x] Pergantian `INFERENCE_BACKEND=mock|onnx|hailo` di `.env` menukar engine secara transparan tanpa mengubah kode pemanggil.
+- [x] `OnnxInferenceEngine` berhasil memuat model ONNX segmentasi ringan (pretrained sementara untuk MVP) dan mengembalikan `SegmentationOutput` dengan `class_mask` (0..5), `confidence_map` terkalibrasi, dan `inference_ms`.
+- [x] `HailoInferenceEngine` lulus *static import guard* di Windows (tidak error saat `hailo_platform` belum terinstal di laptop) dan memiliki *fallback* aman.
 **Verification:**
-- [ ] Tests pass: `pytest tests/unit/test_inference_hal.py -v`
-- [ ] Manual check: Uji inferensi 1 gambar menggunakan `INFERENCE_BACKEND=onnx` di laptop dan catat latensi ms.
+- [x] Tests pass: `pytest tests/unit/test_inference_hal.py -v`
+- [x] Manual check: Uji inferensi 1 gambar menggunakan `INFERENCE_BACKEND=onnx` di laptop dan catat latensi ms.
 **Dependencies:** Task 1
 **Files likely touched:**
 - `edge/ports/inference_port.py`, `edge/adapters/inference_onnx.py`, `edge/adapters/inference_hailo.py`, `edge/adapters/inference_mock.py`, `edge/adapters/factory.py`, `models/model_manifest.json`, `tests/unit/test_inference_hal.py`

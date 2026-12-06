@@ -16,7 +16,7 @@
 - [x] Git commit atomik checkpoint 1
 
 - [x] **Task 4:** Engine *Direct Georeferencing* (`georef.py`, `demnas_raster.py`, `osm_roads.py`, `scripts/fetch_sumbar_gis.py`) menggunakan proyeksi UTM 47S (`EPSG:32747`) → GeoJSON — *Verify:* `pytest tests/unit/test_georef.py -v` *(Selesai 2026-12-06: 33/33 unit tests lulus; uji metrologi sintetis 4×4m galat < 1%, DEMNAS + OSM Sumbar terverifikasi)*
-- [ ] **Task 5:** Hardware Abstraction Layer (`BaseInferenceEngine`, `OnnxInferenceEngine`, `HailoInferenceEngine` + fallback, `MockInferenceEngine`, `model_manifest.json`) — *Verify:* `pytest tests/unit/test_inference_hal.py -v`
+- [x] **Task 5:** Hardware Abstraction Layer (`BaseInferenceEngine`, `OnnxInferenceEngine`, `HailoInferenceEngine` + fallback, `MockInferenceEngine`, `model_manifest.json`) — *Verify:* `pytest tests/unit/test_inference_hal.py -v` *(Selesai 2026-12-06: 39/39 unit tests lulus; ONNX CPU latency 6,21 ms/frame, Hailo import guard + DEGRADED fallback terverifikasi)*
 - [ ] **Task 6:** Standalone Edge Inference Daemon (`edge/main_edge.py` < 200 MB RAM) + *Auto-Ingest watcher* idempoten + uji integrasi E2E — *Verify:* `pytest tests/integration/test_pipeline_e2e.py -v`
 
 ### Checkpoint 2 — Pipeline Edge End-to-End Hidup
