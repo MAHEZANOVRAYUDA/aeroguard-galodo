@@ -1,0 +1,68 @@
+# Task Checklist — AEROGUARD-GALODO
+
+> **Panduan Lintas Sesi Chat AI:** File ini adalah pelacak progres tunggal (*Single Source of Truth*) yang sinkron 1-ke-1 dengan [`tasks/plan.md`](plan.md). Setiap selesai satu task dan seluruh perintah verifikasinya lulus, ubah `[ ]` menjadi `[x]` dan catat ringkas tanggal/catatan pentingnya.
+
+---
+
+## Fase 1 — Software & GIS End-to-End MVP di Laptop (Prioritas Pertama)
+
+- [x] **Task 1:** Inisialisasi struktur monorepo, `.gitignore` Edge AI (`!models/*.hef`, `!models/*.onnx`), `edge/config.py` (Pydantic fail-fast), entitas domain, dan `sqlite_repo.py` (WAL + *Store-and-Forward*) — *Verify:* `pytest tests/unit/test_sqlite_queue.py -v` *(Selesai 2026-12-06: 14/14 unit tests lulus; whitelist `.gitignore` terverifikasi via `git check-ignore`)*
+- [ ] **Task 2:** Parser `.SRT` DJI (`edge/adapters/srt_parser.py`) + generator video/`.SRT` simulasi Sumatera Barat (`ml_colab/scripts/synthetic_srt_gen.py`) — *Verify:* `pytest tests/unit/test_srt_parser.py -v`
+- [ ] **Task 3:** Pipeline OpenCV (`edge/adapters/cv_preprocess.py`): *cached pinhole undistort*, CLAHE-LAB (toggleable), dan *smart keyframe blur filter* — *Verify:* `pytest tests/unit/test_clahe_blur.py -v`
+
+### Checkpoint 1 — Pondasi Data & Visi Komputer
+- [ ] Semua unit test Tasks 1–3 lulus (`pytest tests/unit/ -v`)
+- [ ] Video & `.SRT` simulasi Sumbar berhasil menghasilkan keyframe tajam + GPS
+- [ ] Git commit atomik checkpoint 1
+
+- [ ] **Task 4:** Engine *Direct Georeferencing* (`georef.py`, `demnas_raster.py`, `osm_roads.py`, `scripts/fetch_sumbar_gis.py`) menggunakan proyeksi UTM 47S (`EPSG:32747`) → GeoJSON — *Verify:* `pytest tests/unit/test_georef.py -v`
+- [ ] **Task 5:** Hardware Abstraction Layer (`BaseInferenceEngine`, `OnnxInferenceEngine`, `HailoInferenceEngine` + fallback, `MockInferenceEngine`, `model_manifest.json`) — *Verify:* `pytest tests/unit/test_inference_hal.py -v`
+- [ ] **Task 6:** Standalone Edge Inference Daemon (`edge/main_edge.py` < 200 MB RAM) + *Auto-Ingest watcher* idempoten + uji integrasi E2E — *Verify:* `pytest tests/integration/test_pipeline_e2e.py -v`
+
+### Checkpoint 2 — Pipeline Edge End-to-End Hidup
+- [ ] Seluruh unit & integration test Edge lulus (`pytest tests/ -v`)
+- [ ] Menaruh video + `.SRT` simulasi ke `data/incoming/` otomatis menghasilkan GeoJSON & entri `sync_queue` SQLite
+- [ ] Git commit atomik checkpoint 2
+
+- [ ] **Task 7:** Local Offline Web-GIS API (`backend/app/`: FastAPI + Pydantic v2 + RFC 7807 + endpoint misi/GeoJSON/health/simulate-ingest) — *Verify:* `pytest tests/integration/test_api_contracts.py -v`
+- [ ] **Task 8:** Offline Web-GIS Dashboard MVP (`frontend/`: React + TypeScript + Vite + Tailwind + MapLibre GL JS + PMTiles offline + 6 UI States + build statis `frontend/dist/`) — *Verify:* `cd frontend; npm run test -- --run; npm run build`
+
+### Checkpoint 3 — Fase 1 MVP Siap Demo Offline di Laptop!
+- [ ] Seluruh test Python & Frontend lulus; `frontend/dist/` tersaji langsung oleh FastAPI (`http://127.0.0.1:8000`)
+- [ ] Alur penuh video simulasi → poligon GeoJSON Sumbar tampil mulus di browser tanpa internet
+- [ ] Git commit atomik checkpoint 3
+
+---
+
+## Fase 2 — Pipeline Dataset, Training AI & Ekspor Model (Google Colab Pro — Paralel)
+
+- [ ] **Task 9:** Konfigurasi `classes_galodo.yaml`, `train_config.yaml`, `dataset_mapper.py`, & Notebook `01_dataset_prep_and_split.ipynb` (*FloodNet/RescueNet/UAV-Landslide* + **Location-Disjoint Split**) — *Verify:* `pytest tests/unit/test_dataset_mapper.py -v`
+- [ ] **Task 10:** Notebook `02_train_baseline_floodnet_rescuenet.ipynb` siap *Run All* (`YOLOv8s-seg` & `SegFormer-B0 BN` + `Albumentations` + checkpoint Drive)
+- [ ] **Task 11:** Notebook `03_finetune_clahe_sumbar_galodo.ipynb` siap *Run All* (*Fine-tuning* adaptasi tropis + **Ablasi CLAHE-LAB vs Tanpa CLAHE**)
+- [ ] **Task 12:** Helper `calibration_ece.py` + Notebook `04_ablation_ece_and_onnx_export.ipynb` (mIoU/F1, **Temperature Scaling ECE**, ekspor & verifikasi `models/galodo_seg.onnx` + `model_manifest.json`) — *Verify:* `pytest tests/unit/test_calibration_ece.py -v`
+- [ ] **Task 13:** Notebook `05_hailo_dfc_int8_compile_and_eval.ipynb` (Kompilasi Hailo DFC `.onnx` → `.hef` INT8 **PTQ vs QAT**, 1.024 citra kalibrasi, tabel ablasi jurnal)
+- [ ] **Task 14:** Substitusi *drop-in* model `galodo_seg.onnx` + `model_manifest.json` ke `models/` di Laptop & uji regresi E2E — *Verify:* `pytest tests/ -v`
+
+### Checkpoint 4 — Otak AI Galodo Terlatih & Terintegrasi
+- [ ] Seluruh 5 notebook Colab sukses dijalankan; tabel ablasi CLAHE, ECE, & PTQ vs QAT tersimpan
+- [ ] Artefak `models/galodo_seg.onnx` & `models/galodo_seg.hef` (< 25 MB) ter-whitelist di Git & aktif di Laptop MVP
+- [ ] Git commit atomik checkpoint 4
+
+---
+
+## Fase 3 — Fitur Kebencanaan Lanjutan & Kesiapan *Plug-and-Play* RPi 5
+
+- [ ] **Task 15:** Modul *Multi-Temporal Change Detection* (`edge/domain/change_detection.py`: AKAZE/ORB + RANSAC Homography) + panel *Before-After Swipe* di Web-GIS — *Verify:* `pytest tests/unit/test_homography.py -v` & `cd frontend; npm run build`
+- [ ] **Task 16:** Verifikasi *Human-in-the-Loop* (*Optimistic UI*), ekspor ZIP *Active Learning*, dan generator **Laporan Sitrep PDF Offline** (`ReportLab`) — *Verify:* `pytest tests/integration/test_reviews_and_pdf.py -v`
+- [ ] **Task 17:** Paket *Plug-and-Play* Raspberry Pi 5 (`scripts/setup_rpi.sh`, unit `systemd`, Wi-Fi AP `AEROGUARD-SUMBAR`, `scripts/benchmark_edge.py`, & `README.md`) — *Verify:* `python scripts/benchmark_edge.py --backend onnx --frames 50`
+
+### Checkpoint 5 — 100% Siap *Plug-and-Play* Menunggu Hardware Fisik
+- [ ] Semua test Python & Frontend lulus 100%
+- [ ] Seluruh alur *software*, GIS, Change Detection, PDF Sitrep, & model AI siap di-`git clone` ke Raspberry Pi 5
+- [ ] Git commit atomik checkpoint 5
+
+---
+
+## Fase 4 — Aktivasi Hardware Fisik & Validasi Lapangan (Pasca Pengadaan Shopee)
+
+- [ ] **Task 18:** Setup fisik RPi 5 + Hailo AI HAT+ (`scripts/setup_rpi.sh`), verifikasi `hailortcli` + `INFERENCE_BACKEND=hailo`, kalibrasi kamera drone (*chessboard*), akuisisi 300–500 keyframe lokal `Sumbar-Galodo-UAV`, *re-run* NB-03..05, **Uji Metrologi Target Terpal $4\text{m}\times 4\text{m}$** (40m/70m/100m), dan **Uji Blank-Spot 6 Jam** — *Verify:* `python scripts/benchmark_edge.py --backend hailo --frames 200`

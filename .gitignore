@@ -1,0 +1,59 @@
+# === Lingkungan, Rahasia & Cache ===
+.env
+.env.local
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+*.log
+
+# === Generator Internal & File Sementara OS/Office ===
+graphify-out/
+.agents/
+~$*
+.DS_Store
+Thumbs.db
+
+# === Database Lokal (SQLite WAL) ===
+*.db
+*.db-wal
+*.db-shm
+
+# === Data Besar, Video Mentah & Data Spasial Lokal ===
+data/
+gis_data/raw/
+gis_data/demnas/*.tif
+gis_data/demnas/*.tiff
+gis_data/osm/*.geojson
+gis_data/osm/*.gpkg
+gis_data/osm/*.pbf
+gis_data/tiles/*.pmtiles
+gis_data/tiles/*.mbtiles
+ml_colab/datasets/
+*.MP4
+*.mp4
+*.MOV
+*.mov
+*.avi
+*.AVI
+
+# === Checkpoint Pelatihan & Model Intermediate Besar ===
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.hef
+*.har
+
+# === WHITELIST Eksplisit Model Edge Terkompilasi (< 25 MB) ===
+!models/.gitkeep
+!models/model_manifest.json
+!models/camera_intrinsics.json
+!models/*.hef
+!models/*.onnx

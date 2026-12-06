@@ -1,0 +1,10 @@
+# Dependensi minimal layanan Edge Inference Daemon (< 200 MB RAM target)
+pydantic-settings>=2.5.0
+opencv-python-headless>=4.10.0
+numpy>=1.26,<2.1
+onnxruntime>=1.19.0
+rasterio>=1.3.10
+pyproj>=3.6.0
+shapely>=2.0.0
+watchdog>=5.0.0
+psutil>=6.0.0

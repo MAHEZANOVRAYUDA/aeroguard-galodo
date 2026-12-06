@@ -1,0 +1,10 @@
+[project]
+name = "aeroguard-galodo"
+version = "0.1.0"
+description = "Offline-First Edge-AI & GIS System for Rapid Post-Disaster Flood & Landslide Mapping in West Sumatra"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"
