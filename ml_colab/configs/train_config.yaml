@@ -1,0 +1,59 @@
+# Shared Training, Ablation & Export Configuration — AEROGUARD-GALODO (Google Colab Pro)
+# Preprocessing parameters MUST stay identical to edge/adapters/cv_preprocess.py and models/model_manifest.json
+# to prevent train-serve skew between Colab training and Edge (Laptop/RPi 5) inference.
+
+experiment_name: "aeroguard-galodo-v1"
+seed: 42
+
+# Location-Disjoint Split ratios (zero overlap of mission/location_id across splits)
+split_ratios:
+  train: 0.70
+  val: 0.15
+  test: 0.15
+
+# Identical preprocessing contract with edge/adapters/cv_preprocess.py
+preprocessing:
+  enable_clahe: true
+  clahe_clip_limit: 2.0
+  clahe_tile_grid_size: [8, 8]
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+
+# Supported Hailo Model Zoo verified architectures
+models:
+  segformer-b0-bn:
+    input_size: [512, 512]
+    batch_size: 16
+    epochs_baseline: 40
+    epochs_finetune: 20
+    learning_rate: 0.0003
+    weight_decay: 0.01
+    amp: true
+    onnx_opset: 17
+
+  yolov8s-seg:
+    input_size: [640, 640]
+    batch_size: 16
+    epochs_baseline: 50
+    epochs_finetune: 25
+    learning_rate: 0.001
+    weight_decay: 0.0005
+    amp: true
+    onnx_opset: 17
+
+# Scientific ablation & Hailo INT8 quantization settings
+ablation:
+  clahe_modes: [false, true]
+  qat_epochs: 15
+  qat_learning_rate: 0.0001
+  ptq_calibration_samples: 1024
+  target_ece_max: 0.08
+  hailo_hw_arch: "hailo8l"  # "hailo8l" (13 TOPS) or "hailo8" (26 TOPS)
+
+# Default Google Drive persistence paths for Colab Pro notebooks
+colab_paths:
+  drive_root: "/content/drive/MyDrive/AEROGUARD_GALODO"
+  raw_datasets_dir: "/content/drive/MyDrive/AEROGUARD_GALODO/raw_datasets"
+  prepared_dataset_dir: "/content/drive/MyDrive/AEROGUARD_GALODO/galodo_dataset_v1"
+  checkpoints_dir: "/content/drive/MyDrive/AEROGUARD_GALODO/checkpoints"
+  exports_dir: "/content/drive/MyDrive/AEROGUARD_GALODO/exports"

@@ -204,11 +204,11 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 9: Konfigurasi Dataset Galodo, Skrip Pemetaan 6 Kelas & Notebook `01_dataset_prep_and_split.ipynb`
 **Description:** Menyusun `ml_colab/configs/classes_galodo.yaml`, `ml_colab/configs/train_config.yaml`, helper `ml_colab/scripts/dataset_mapper.py`, serta **Notebook 01** siap *Run All* di Google Colab Pro untuk mengunduh dataset open-source gratis (**FloodNet, RescueNet, UAV-Landslide**), menyelaraskan label ke 6 kelas Galodo, dan menerapkan **Location-Disjoint Split (70/15/15)** anti *data leakage*.
 **Acceptance criteria:**
-- [ ] `dataset_mapper.py` lulus *unit test* untuk pemetaan indeks kelas dan jaminan tidak ada overlap ID lokasi/misi antara `train`, `val`, dan `test`.
-- [ ] Notebook `01_dataset_prep_and_split.ipynb` bersih, terdokumentasi per sel, mem-mount Google Drive, dan menghasilkan ringkasan distribusi piksel per kelas.
+- [x] `dataset_mapper.py` lulus *unit test* untuk pemetaan indeks kelas dan jaminan tidak ada overlap ID lokasi/misi antara `train`, `val`, dan `test`.
+- [x] Notebook `01_dataset_prep_and_split.ipynb` bersih, terdokumentasi per sel, mem-mount Google Drive, dan menghasilkan ringkasan distribusi piksel per kelas.
 **Verification:**
-- [ ] Tests pass: `pytest tests/unit/test_dataset_mapper.py -v`
-- [ ] Manual check: Validasi sintaks JSON notebook (`python -m json.tool`).
+- [x] Tests pass: `pytest tests/unit/test_dataset_mapper.py -v`
+- [x] Manual check: Validasi sintaks JSON notebook (`python -m json.tool`).
 **Dependencies:** Task 1 (dapat berjalan paralel dengan Tasks 4–8!)
 **Files likely touched:**
 - `ml_colab/configs/classes_galodo.yaml`, `ml_colab/configs/train_config.yaml`, `ml_colab/scripts/dataset_mapper.py`, `ml_colab/notebooks/01_dataset_prep_and_split.ipynb`, `tests/unit/test_dataset_mapper.py`
