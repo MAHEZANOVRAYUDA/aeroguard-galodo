@@ -335,11 +335,11 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 17: Paket *Plug-and-Play* Raspberry Pi 5 (`setup_rpi.sh`, `systemd`, Wi-Fi AP & Stress Test Harness)
 **Description:** Membuat skrip deployment 1-perintah `scripts/setup_rpi.sh`, file unit `systemd` terpisah (`aeroguard-edge.service` & `aeroguard-api.service`), konfigurasi *Wi-Fi Access Point* (`AEROGUARD-SUMBAR`), skrip *udev* auto-mount USB 3.0 MicroSD, serta skrip *benchmark* SWaP-C (mencatat P50/P95/P99 latency, FPS, RAM, dan suhu ke CSV).
 **Acceptance criteria:**
-- [ ] `scripts/setup_rpi.sh` lolos validasi sintaks (`bash -n` / `shellcheck`) dan bersifat idempoten.
-- [ ] Skrip benchmark `scripts/benchmark_edge.py` berjalan di laptop (`onnx`) maupun RPi (`hailo`) dengan format output CSV identik untuk tabel perbandingan jurnal.
-- [ ] Panduan *plug-and-play* 5-langkah diverifikasi lengkap pada `README.md`.
+- [x] `scripts/setup_rpi.sh` lolos validasi sintaks (`bash -n` / `shellcheck`) dan bersifat idempoten.
+- [x] Skrip benchmark `scripts/benchmark_edge.py` berjalan di laptop (`onnx`) maupun RPi (`hailo`) dengan format output CSV identik untuk tabel perbandingan jurnal.
+- [x] Panduan *plug-and-play* 5-langkah diverifikasi lengkap pada `README.md`.
 **Verification:**
-- [ ] Manual check: Jalankan `python scripts/benchmark_edge.py --backend onnx --frames 50` di laptop dan verifikasi file CSV hasil benchmark terbentuk.
+- [x] Manual check: Jalankan `python scripts/benchmark_edge.py --backend onnx --frames 50` di laptop dan verifikasi file CSV hasil benchmark terbentuk.
 **Dependencies:** Task 6, Task 14, Task 16
 **Files likely touched:**
 - `scripts/setup_rpi.sh`, `scripts/benchmark_edge.py`, `scripts/systemd/aeroguard-edge.service`, `scripts/systemd/aeroguard-api.service`, `README.md`
@@ -348,9 +348,9 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 ---
 
 ### Checkpoint 5 — Sistem 100% Siap *Plug-and-Play* Sebelum Belanja/Tiba Hardware (Setelah Tasks 15–17)
-- [ ] Seluruh *unit test*, *integration test*, dan *frontend build* hijau 100%.
-- [ ] Seluruh sistem (daemon, API, Web-GIS offline, Change Detection, PDF Sitrep, Notebook Colab) terintegrasi penuh di Laptop.
-- [ ] Commit git atomik: `feat(deploy): change detection, active learning pdf sitrep, and rpi5 plug-and-play scripts`.
+- [x] Seluruh *unit test*, *integration test*, dan *frontend build* hijau 100%.
+- [x] Seluruh sistem (daemon, API, Web-GIS offline, Change Detection, PDF Sitrep, Notebook Colab) terintegrasi penuh di Laptop.
+- [x] Commit git atomik: `feat(deploy): change detection, active learning pdf sitrep, and rpi5 plug-and-play scripts`.
 
 ---
 

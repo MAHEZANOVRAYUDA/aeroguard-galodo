@@ -1,0 +1,17 @@
+[Unit]
+Description=AEROGUARD-GALODO Headless Edge Inference & Georeferencing Daemon
+After=local-fs.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO_DIR__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__REPO_DIR__/.venv/bin/python -m edge.main_edge
+Restart=always
+RestartSec=3
+MemoryMax=250M
+CPUQuota=85%
+
+[Install]
+WantedBy=multi-user.target

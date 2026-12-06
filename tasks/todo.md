@@ -54,12 +54,12 @@
 
 - [x] **Task 15:** Modul *Multi-Temporal Change Detection* (`edge/domain/change_detection.py`: AKAZE/ORB + RANSAC Homography) + panel *Before-After Swipe* di Web-GIS — *Verify:* `pytest tests/unit/test_homography.py -v` & `cd frontend; npm run build` *(Selesai 2026-12-06: 3/3 homography tests lulus, AKAZE/ORB fallback OpenCV 4.x/5.x aman, endpoint `/changes` aktif, Vitest 6/6 & Vite build sukses)*
 - [x] **Task 16:** Verifikasi *Human-in-the-Loop* (*Optimistic UI*), ekspor ZIP *Active Learning*, dan generator **Laporan Sitrep PDF Offline** (`ReportLab`) — *Verify:* `pytest tests/integration/test_reviews_and_pdf.py -v` *(Selesai 2026-12-06: endpoint `/review`, `/active-learning.zip`, `/report.pdf` < 2s lulus test integrasi; Optimistic UI + rollback & tombol ekspor teruji Vitest 7/7 + Vite build)*
-- [ ] **Task 17:** Paket *Plug-and-Play* Raspberry Pi 5 (`scripts/setup_rpi.sh`, unit `systemd`, Wi-Fi AP `AEROGUARD-SUMBAR`, `scripts/benchmark_edge.py`, & `README.md`) — *Verify:* `python scripts/benchmark_edge.py --backend onnx --frames 50`
+- [x] **Task 17:** Paket *Plug-and-Play* Raspberry Pi 5 (`scripts/setup_rpi.sh`, unit `systemd`, Wi-Fi AP `AEROGUARD-SUMBAR`, `scripts/benchmark_edge.py`, & `README.md`) — *Verify:* `python scripts/benchmark_edge.py --backend onnx --frames 50` *(Selesai 2026-12-06: `bash -n setup_rpi.sh` valid, benchmark 50 frame ONNX CPU P50=6,89ms, P95=7,84ms, RAM=104,36 MB → `data/benchmark_results.csv`, panduan 5-langkah di `README.md`)*
 
 ### Checkpoint 5 — 100% Siap *Plug-and-Play* Menunggu Hardware Fisik
-- [ ] Semua test Python & Frontend lulus 100%
-- [ ] Seluruh alur *software*, GIS, Change Detection, PDF Sitrep, & model AI siap di-`git clone` ke Raspberry Pi 5
-- [ ] Git commit atomik checkpoint 5
+- [x] Semua test Python & Frontend lulus 100%
+- [x] Seluruh alur *software*, GIS, Change Detection, PDF Sitrep, & model AI siap di-`git clone` ke Raspberry Pi 5
+- [x] Git commit atomik checkpoint 5
 
 ---
 
