@@ -189,6 +189,14 @@ describe("MissionMapPage — 6 UI States Matrix", () => {
     vi.spyOn(apiClient, "listMissions").mockResolvedValue(MOCK_MISSIONS);
     vi.spyOn(apiClient, "getMissionGeoJson").mockResolvedValue(MOCK_GEOJSON);
     vi.spyOn(apiClient, "getMissionKeyframes").mockResolvedValue(MOCK_KEYFRAMES);
+    vi.spyOn(apiClient, "submitPolygonReview").mockResolvedValue({
+      review_id: "REV-001",
+      poly_id: "POLY-0001",
+      verdict: "confirmed",
+      hazard_class: "flood_galodo",
+      is_hard_negative: false,
+      reviewed_at: "2026-12-06T09:10:00Z",
+    });
 
     render(<MissionMapPage />);
     const badge = await screen.findByTestId("selected-review-badge");
@@ -198,5 +206,29 @@ describe("MissionMapPage — 6 UI States Matrix", () => {
     await waitFor(() => {
       expect(screen.getByTestId("selected-review-badge")).toHaveTextContent("Terkonfirmasi");
     });
+  });
+
+  it("6b. Optimistic Rollback: restores previous badge and shows RFC 7807 alert on failure", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, "getSystemHealth").mockResolvedValue(MOCK_HEALTH);
+    vi.spyOn(apiClient, "listMissions").mockResolvedValue(MOCK_MISSIONS);
+    vi.spyOn(apiClient, "getMissionGeoJson").mockResolvedValue(MOCK_GEOJSON);
+    vi.spyOn(apiClient, "getMissionKeyframes").mockResolvedValue(MOCK_KEYFRAMES);
+    vi.spyOn(apiClient, "submitPolygonReview").mockRejectedValue(
+      new ApiProblemClientError({
+        type: "https://aeroguard.local/problems/polygon-not-found",
+        title: "Gagal Menyimpan Verifikasi",
+        status: 500,
+        detail: "SQLite terkunci sementara.",
+        instance: "/api/v1/polygons/POLY-0001/review",
+      })
+    );
+
+    render(<MissionMapPage />);
+    await screen.findByTestId("selected-review-badge");
+    await user.click(screen.getByRole("button", { name: /Konfirmasi Temuan/i }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText(/SQLite terkunci sementara/i)).toBeInTheDocument();
   });
 });

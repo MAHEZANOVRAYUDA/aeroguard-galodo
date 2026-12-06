@@ -235,3 +235,30 @@ class MissionChangesResponse(BaseModel):
     total_pairs: int
     aligned_pairs: int
     pairs: list[ChangePairResponse]
+
+
+class PolygonReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["confirmed", "rejected"]
+    corrected_class: Literal[
+        "background",
+        "normal_water",
+        "flood_galodo",
+        "landslide_scar",
+        "debris_blocked_road",
+        "affected_structure",
+    ] | None = None
+    operator_note: str | None = Field(default=None, max_length=500)
+    is_hard_negative: bool | None = None
+
+
+class PolygonReviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    review_id: str
+    poly_id: str
+    verdict: Literal["confirmed", "rejected"]
+    hazard_class: str
+    is_hard_negative: bool
+    reviewed_at: str

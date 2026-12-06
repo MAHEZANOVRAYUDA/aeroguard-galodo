@@ -157,9 +157,41 @@ export function MissionMapPage() {
     setVisibleClasses((prev) => ({ ...prev, [classKey]: prev[classKey] === false }));
   };
 
-  const handleOptimisticReview = (polyId: string, verdict: "confirmed" | "rejected") => {
+  const handleOptimisticReview = async (
+    polyId: string,
+    verdict: "confirmed" | "rejected"
+  ) => {
+    const previous = optimisticStatus[polyId];
     // Optimistic UI update: badge changes immediately on tap
     setOptimisticStatus((prev) => ({ ...prev, [polyId]: verdict }));
+    try {
+      await apiClient.submitPolygonReview(polyId, {
+        verdict,
+        is_hard_negative: verdict === "rejected",
+      });
+    } catch (err) {
+      // Graceful rollback if background persistence fails
+      setOptimisticStatus((prev) => {
+        const next = { ...prev };
+        if (previous === undefined) {
+          delete next[polyId];
+        } else {
+          next[polyId] = previous;
+        }
+        return next;
+      });
+      setErrorProblem(
+        err instanceof ApiProblemClientError
+          ? err.problem
+          : {
+              type: "about:blank",
+              title: "Gagal Menyimpan Verifikasi",
+              status: 500,
+              detail: "Perubahan status dibatalkan karena server lokal gagal menyimpan verifikasi.",
+              instance: `/api/v1/polygons/${polyId}/review`,
+            }
+      );
+    }
   };
 
   const activeMission = useMemo(
@@ -405,6 +437,26 @@ export function MissionMapPage() {
                       {activeMission.blocked_roads_count} ruas
                     </div>
                   </div>
+                </div>
+              ) : null}
+
+              {/* Offline Sitrep PDF & Active Learning ZIP Export */}
+              {activeMission ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={apiClient.getSitrepPdfUrl(activeMission.mission_id)}
+                    download={`sitrep_${activeMission.mission_id}.pdf`}
+                    className="inline-flex items-center justify-center rounded-md border border-tealaction bg-tealaction/10 px-2.5 py-1.5 text-xs font-medium text-tealaction transition hover:bg-tealaction hover:text-white dark:text-teal-300"
+                  >
+                    Unduh Sitrep PDF
+                  </a>
+                  <a
+                    href={apiClient.getActiveLearningZipUrl(activeMission.mission_id)}
+                    download={`active_learning_${activeMission.mission_id}.zip`}
+                    className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-posko-border dark:bg-posko-bg dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Ekspor Active Learning
+                  </a>
                 </div>
               ) : null}
 

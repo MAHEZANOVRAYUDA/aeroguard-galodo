@@ -319,12 +319,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 16: Verifikasi *Human-in-the-Loop*, Ekspor *Active Learning* & Laporan PDF Sitrep Offline
 **Description:** Menyelesaikan endpoint verifikasi operator (`POST /api/v1/polygons/{id}/review`) dengan *Optimistic UI update* di React, pengemasan otomatis frame `is_hard_negative` untuk siklus *Active Learning* lokal, serta generator **Laporan Sitrep PDF** *offline* (`ReportLab`) berisi peta/ringkasan luas terdampak dan daftar jalan terputus.
 **Acceptance criteria:**
-- [ ] Operator dapat mengonfirmasi/menolak/mengoreksi kelas poligon dengan respons UI instan (*optimistic*) dan rollback aman jika request gagal.
-- [ ] Tombol ekspor *Active Learning* menghasilkan arsip ZIP berisi frame + metadata koreksi siap diimpor ke CVAT/Label Studio.
-- [ ] `GET /api/v1/missions/{id}/report.pdf` menghasilkan dokumen PDF valid (< 2 detik) secara 100% offline.
+- [x] Operator dapat mengonfirmasi/menolak/mengoreksi kelas poligon dengan respons UI instan (*optimistic*) dan rollback aman jika request gagal.
+- [x] Tombol ekspor *Active Learning* menghasilkan arsip ZIP berisi frame + metadata koreksi siap diimpor ke CVAT/Label Studio.
+- [x] `GET /api/v1/missions/{id}/report.pdf` menghasilkan dokumen PDF valid (< 2 detik) secara 100% offline.
 **Verification:**
-- [ ] Tests pass: `pytest tests/integration/test_reviews_and_pdf.py -v`
-- [ ] Manual check: Unduh dan buka PDF Sitrep dari browser dalam kondisi internet dimatikan.
+- [x] Tests pass: `pytest tests/integration/test_reviews_and_pdf.py -v`
+- [x] Manual check: Unduh dan buka PDF Sitrep dari browser dalam kondisi internet dimatikan.
 **Dependencies:** Task 8
 **Files likely touched:**
 - `backend/app/routers/reviews.py`, `backend/app/routers/reports.py`, `backend/app/services/pdf_report.py`, `frontend/src/features/review/*`, `tests/integration/test_reviews_and_pdf.py`

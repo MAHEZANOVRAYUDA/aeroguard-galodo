@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend.app.routers import missions, system
+from backend.app.routers import missions, reports, reviews, system
 from backend.app.schemas import ApiProblemError, ProblemDetail
 from edge.adapters.sqlite_repo import SqliteRepository
 from edge.config import EdgeSettings, load_settings
@@ -131,6 +131,8 @@ def create_app(
 
     app.include_router(system.router)
     app.include_router(missions.router)
+    app.include_router(reviews.router)
+    app.include_router(reports.router)
 
     # Serve prebuilt React/MapLibre static bundle (frontend/dist/) directly in offline field mode
     dist_dir = frontend_dist_dir or (Path(__file__).resolve().parents[2] / "frontend" / "dist")

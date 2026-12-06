@@ -109,4 +109,34 @@ export const apiClient = {
       `/api/v1/missions/${encodeURIComponent(missionId)}/changes${query}`
     );
   },
+
+  submitPolygonReview(
+    polyId: string,
+    payload: {
+      verdict: "confirmed" | "rejected";
+      corrected_class?: string | null;
+      operator_note?: string | null;
+      is_hard_negative?: boolean;
+    }
+  ): Promise<{
+    review_id: string;
+    poly_id: string;
+    verdict: "confirmed" | "rejected";
+    hazard_class: string;
+    is_hard_negative: boolean;
+    reviewed_at: string;
+  }> {
+    return requestJson(`/api/v1/polygons/${encodeURIComponent(polyId)}/review`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getSitrepPdfUrl(missionId: string): string {
+    return `/api/v1/missions/${encodeURIComponent(missionId)}/report.pdf`;
+  },
+
+  getActiveLearningZipUrl(missionId: string): string {
+    return `/api/v1/missions/${encodeURIComponent(missionId)}/active-learning.zip`;
+  },
 };

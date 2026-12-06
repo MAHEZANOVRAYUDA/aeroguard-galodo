@@ -404,6 +404,48 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
             for row in rows
         ]
 
+    def get_polygon(self, poly_id: str) -> HazardPolygon | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM spatial_polygons WHERE poly_id = ?",
+                (poly_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return HazardPolygon(
+            poly_id=row["poly_id"],
+            mission_id=row["mission_id"],
+            frame_id=row["frame_id"],
+            hazard_class=row["hazard_class"],
+            confidence_cal=float(row["confidence_cal"]),
+            area_m2=float(row["area_m2"]),
+            centroid_lat=float(row["centroid_lat"]),
+            centroid_lon=float(row["centroid_lon"]),
+            geojson_text=row["geojson_text"],
+            intersects_road=bool(row["intersects_road"]),
+            road_name=row["road_name"],
+            review_status=row["review_status"],
+        )
+
+    def list_reviews_by_mission(self, mission_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    r.review_id, r.poly_id, r.verdict, r.corrected_class,
+                    r.operator_note, r.is_hard_negative, r.reviewed_at,
+                    p.frame_id, p.hazard_class, p.area_m2, p.centroid_lat, p.centroid_lon,
+                    k.raw_img_path, k.overlay_img_path
+                FROM operator_reviews r
+                JOIN spatial_polygons p ON p.poly_id = r.poly_id
+                LEFT JOIN keyframes k ON k.frame_id = p.frame_id
+                WHERE p.mission_id = ?
+                ORDER BY r.reviewed_at DESC
+                """,
+                (mission_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def save_operator_review(self, review: OperatorReview) -> None:
         with self._connect() as conn:
             conn.execute(
