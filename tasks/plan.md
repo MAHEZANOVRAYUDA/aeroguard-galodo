@@ -264,11 +264,11 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 13: Notebook Kompilasi Hailo DFC INT8 PTQ vs QAT (`05_hailo_dfc_int8_compile_and_eval.ipynb`)
 **Description:** Membangun **Notebook 05** (Linux x86_64 di Colab / WSL2) yang menuntun langkah kompilasi `.onnx` → `.har` → **`.hef`** melalui **Hailo Dataflow Compiler (DFC v3.x)** untuk target `hailo8` (26 TOPS) dan `hailo8l` (13 TOPS), menggunakan 1.024 citra kalibrasi representatif, serta membandingkan akurasi emulator **FP32 vs INT8 PTQ vs INT8 QAT** guna menghasilkan tabel ablasi publikasi.
 **Acceptance criteria:**
-- [ ] Menyertakan skrip persiapan 1.024 citra kalibrasi otomatis dari split validasi.
-- [ ] Mendukung pemilihan target chip (`hw_arch = "hailo8" | "hailo8l"`) sesuai AI HAT+ yang dibeli di Shopee.
-- [ ] Mengemas bundel artefak final (`galodo_seg.onnx`, `galodo_seg.hef`, `model_manifest.json`, dan tabel CSV ablasi) ke 1 folder siap unduh ke laptop.
+- [x] Menyertakan skrip persiapan 1.024 citra kalibrasi otomatis dari split validasi.
+- [x] Mendukung pemilihan target chip (`hw_arch = "hailo8" | "hailo8l"`) sesuai AI HAT+ yang dibeli di Shopee.
+- [x] Mengemas bundel artefak final (`galodo_seg.onnx`, `galodo_seg.hef`, `model_manifest.json`, dan tabel CSV ablasi) ke 1 folder siap unduh ke laptop.
 **Verification:**
-- [ ] Manual check: Verifikasi alur perintah Hailo DFC (`hailo parser onnx` → `hailo optimize` → `hailo compiler`) dan *output artifact checklist*.
+- [x] Manual check: Verifikasi alur perintah Hailo DFC (`hailo parser onnx` → `hailo optimize` → `hailo compiler`) dan *output artifact checklist*.
 **Dependencies:** Task 12
 **Files likely touched:**
 - `ml_colab/notebooks/05_hailo_dfc_int8_compile_and_eval.ipynb`
