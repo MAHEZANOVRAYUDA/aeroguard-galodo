@@ -7,7 +7,7 @@
 ## Fase 1 — Software & GIS End-to-End MVP di Laptop (Prioritas Pertama)
 
 - [x] **Task 1:** Inisialisasi struktur monorepo, `.gitignore` Edge AI (`!models/*.hef`, `!models/*.onnx`), `edge/config.py` (Pydantic fail-fast), entitas domain, dan `sqlite_repo.py` (WAL + *Store-and-Forward*) — *Verify:* `pytest tests/unit/test_sqlite_queue.py -v` *(Selesai 2026-12-06: 14/14 unit tests lulus; whitelist `.gitignore` terverifikasi via `git check-ignore`)*
-- [ ] **Task 2:** Parser `.SRT` DJI (`edge/adapters/srt_parser.py`) + generator video/`.SRT` simulasi Sumatera Barat (`ml_colab/scripts/synthetic_srt_gen.py`) — *Verify:* `pytest tests/unit/test_srt_parser.py -v`
+- [x] **Task 2:** Parser `.SRT` DJI (`edge/adapters/srt_parser.py`) + generator video/`.SRT` simulasi Sumatera Barat (`ml_colab/scripts/synthetic_srt_gen.py`) — *Verify:* `pytest tests/unit/test_srt_parser.py -v` *(Selesai 2026-12-06: 20/20 unit tests lulus; generator menghasilkan `sample_lembah_anai.mp4` + `.srt` yang ter-parse kembali 50 titik GPS)*
 - [ ] **Task 3:** Pipeline OpenCV (`edge/adapters/cv_preprocess.py`): *cached pinhole undistort*, CLAHE-LAB (toggleable), dan *smart keyframe blur filter* — *Verify:* `pytest tests/unit/test_clahe_blur.py -v`
 
 ### Checkpoint 1 — Pondasi Data & Visi Komputer

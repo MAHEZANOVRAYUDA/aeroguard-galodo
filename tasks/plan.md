@@ -68,12 +68,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 2: Parser Telemetri `.SRT` DJI & Generator Data Uji Simulasi Sumatera Barat
 **Description:** Membangun parser toleran untuk file `.SRT` DJI (Mini 3 / Mini 4 Pro / Mavic) yang mengekstrak `timestamp_sec`, `lat`, `lon`, `rel_alt`, `abs_alt`, serta menghitung *heading* antar titik GPS. Dilengkapi skrip generator video sintetis + `.SRT` realistis melintasi koordinat koridor Lembah Anai, Sumatera Barat untuk pengujian lokal.
 **Acceptance criteria:**
-- [ ] `srt_parser.py` mem-parsing format standar DJI Fly (termasuk tag `<font>` dan variasi bracket `[latitude: ...]`) dengan akurasi 100% dan menangani blok korup secara aman tanpa *crash*.
-- [ ] Skrip `ml_colab/scripts/synthetic_srt_gen.py` mampu menghasilkan pasangan file `sample_lembah_anai.mp4` + `.srt` (durasi 10 detik, koordinat Sumbar) secara deterministik.
-- [ ] Perhitungan *heading* ($\psi$) antar koordinat GPS tervalidasi oleh *unit test*.
+- [x] `srt_parser.py` mem-parsing format standar DJI Fly (termasuk tag `<font>` dan variasi bracket `[latitude: ...]`) dengan akurasi 100% dan menangani blok korup secara aman tanpa *crash*.
+- [x] Skrip `ml_colab/scripts/synthetic_srt_gen.py` mampu menghasilkan pasangan file `sample_lembah_anai.mp4` + `.srt` (durasi 10 detik, koordinat Sumbar) secara deterministik.
+- [x] Perhitungan *heading* ($\psi$) antar koordinat GPS tervalidasi oleh *unit test*.
 **Verification:**
-- [ ] Tests pass: `pytest tests/unit/test_srt_parser.py -v`
-- [ ] Manual check: Jalankan generator dan pastikan output `.srt` terbaca kembali oleh `srt_parser.py`.
+- [x] Tests pass: `pytest tests/unit/test_srt_parser.py -v`
+- [x] Manual check: Jalankan generator dan pastikan output `.srt` terbaca kembali oleh `srt_parser.py`.
 **Dependencies:** Task 1
 **Files likely touched:**
 - `edge/adapters/srt_parser.py`, `ml_colab/scripts/synthetic_srt_gen.py`, `tests/unit/test_srt_parser.py`
