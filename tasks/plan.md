@@ -303,12 +303,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 15: *Multi-Temporal Change Detection* (Homography) & Panel *Before-After Swipe* di UI
 **Description:** Mengimplementasikan `edge/domain/change_detection.py` (`AKAZE/ORB + RANSAC Homography` antar misi berkala pada koordinat GPS terdekat) beserta endpoint API perubahan dan komponen slider *Before-After* di `frontend/` untuk fase mitigasi pra-bencana.
 **Acceptance criteria:**
-- [ ] Dua misi pada lokasi sama dengan pergeseran sudut/posisi kecil berhasil diselaraskan ($H_{3\times3}$, inliers $\ge 15$) dan menghasilkan poligon delta (`NEW_LANDSLIDE`, `FLOOD_EXPANSION`, `CHANNEL_BLOCKAGE`).
-- [ ] Bila fitur tidak mencukupi, sistem jujur mengembalikan status `UNALIGNED` (tidak mengarang peta perubahan).
-- [ ] Panel *Before-After Swipe* di Web-GIS bekerja mulus di layar sentuh HP maupun mouse desktop.
+- [x] Dua misi pada lokasi sama dengan pergeseran sudut/posisi kecil berhasil diselaraskan ($H_{3\times3}$, inliers $\ge 15$) dan menghasilkan poligon delta (`NEW_LANDSLIDE`, `FLOOD_EXPANSION`, `CHANNEL_BLOCKAGE`).
+- [x] Bila fitur tidak mencukupi, sistem jujur mengembalikan status `UNALIGNED` (tidak mengarang peta perubahan).
+- [x] Panel *Before-After Swipe* di Web-GIS bekerja mulus di layar sentuh HP maupun mouse desktop.
 **Verification:**
-- [ ] Tests pass: `pytest tests/unit/test_homography.py -v` & `cd frontend; npm run test -- --run`
-- [ ] Build succeeds: `cd frontend; npm run build`
+- [x] Tests pass: `pytest tests/unit/test_homography.py -v` & `cd frontend; npm run test -- --run`
+- [x] Build succeeds: `cd frontend; npm run build`
 **Dependencies:** Task 8
 **Files likely touched:**
 - `edge/domain/change_detection.py`, `backend/app/routers/missions.py`, `frontend/src/pages/BeforeAfterPage.tsx`, `tests/unit/test_homography.py`

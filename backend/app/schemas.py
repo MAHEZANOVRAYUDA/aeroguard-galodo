@@ -202,3 +202,36 @@ class SimulateIngestResponse(BaseModel):
     mission_id: str
     status: Literal["PENDING", "PROCESSING", "COMPLETED", "FAILED"]
     message: str
+
+
+class ChangeDeltaResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    change_type: Literal["NEW_LANDSLIDE", "FLOOD_EXPANSION", "CHANNEL_BLOCKAGE"]
+    pixel_count: int
+    area_ratio: float
+    bbox_xywh: list[int]
+
+
+class ChangePairResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    baseline_frame_id: str
+    current_frame_id: str
+    distance_m: float
+    alignment_status: Literal["ALIGNED", "UNALIGNED"]
+    detector_used: Literal["AKAZE", "ORB", "NONE"]
+    inliers: int
+    before_img_url: str
+    after_img_url: str
+    deltas: list[ChangeDeltaResponse]
+
+
+class MissionChangesResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mission_id: str
+    baseline_mission_id: str
+    total_pairs: int
+    aligned_pairs: int
+    pairs: list[ChangePairResponse]

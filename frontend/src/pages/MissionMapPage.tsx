@@ -22,6 +22,7 @@ import {
   type SystemHealth,
 } from "../entities/mission/types";
 import { OfflineHazardMap } from "../features/map/OfflineHazardMap";
+import { BeforeAfterPage } from "./BeforeAfterPage";
 import { ApiProblemClientError, apiClient } from "../shared/api/client";
 import {
   EmptyMissionState,
@@ -42,6 +43,7 @@ function formatArea(areaM2: number): string {
 }
 
 export function MissionMapPage() {
+  const [activeTab, setActiveTab] = useState<"map" | "before_after">("map");
   const [isDark, setIsDark] = useState(true);
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [missions, setMissions] = useState<MissionSummary[]>([]);
@@ -209,6 +211,40 @@ export function MissionMapPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* View Tab Switcher: Peta Bahaya vs Before-After */}
+          <div
+            role="tablist"
+            aria-label="Mode Tampilan Web-GIS"
+            className="inline-flex rounded-md border border-slate-300 bg-slate-100 p-0.5 text-xs dark:border-posko-border dark:bg-posko-bg"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "map"}
+              onClick={() => setActiveTab("map")}
+              className={`rounded px-2.5 py-1 font-medium transition ${
+                activeTab === "map"
+                  ? "bg-tealaction text-white"
+                  : "text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+              }`}
+            >
+              Peta Bahaya
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "before_after"}
+              onClick={() => setActiveTab("before_after")}
+              className={`rounded px-2.5 py-1 font-medium transition ${
+                activeTab === "before_after"
+                  ? "bg-tealaction text-white"
+                  : "text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+              }`}
+            >
+              Before–After
+            </button>
+          </div>
+
           {/* Live Edge System Health Badge */}
           <div
             aria-label="Status Sistem Edge"
@@ -273,7 +309,12 @@ export function MissionMapPage() {
         </div>
       </header>
 
-      {/* Main 70% Map / 30% Operational Panel Layout */}
+      {/* Main 70% Map / 30% Operational Panel Layout or Before-After Swipe */}
+      {activeTab === "before_after" ? (
+        <main className="flex-1 overflow-hidden">
+          <BeforeAfterPage missions={missions} currentMissionId={selectedMissionId} />
+        </main>
+      ) : (
       <main className="grid flex-1 grid-cols-1 lg:grid-cols-10 lg:overflow-hidden">
         <div className="lg:col-span-7 lg:h-full">
           <OfflineHazardMap
@@ -520,6 +561,7 @@ export function MissionMapPage() {
           )}
         </aside>
       </main>
+      )}
     </div>
   );
 }

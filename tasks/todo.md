@@ -52,7 +52,7 @@
 
 ## Fase 3 — Fitur Kebencanaan Lanjutan & Kesiapan *Plug-and-Play* RPi 5
 
-- [ ] **Task 15:** Modul *Multi-Temporal Change Detection* (`edge/domain/change_detection.py`: AKAZE/ORB + RANSAC Homography) + panel *Before-After Swipe* di Web-GIS — *Verify:* `pytest tests/unit/test_homography.py -v` & `cd frontend; npm run build`
+- [x] **Task 15:** Modul *Multi-Temporal Change Detection* (`edge/domain/change_detection.py`: AKAZE/ORB + RANSAC Homography) + panel *Before-After Swipe* di Web-GIS — *Verify:* `pytest tests/unit/test_homography.py -v` & `cd frontend; npm run build` *(Selesai 2026-12-06: 3/3 homography tests lulus, AKAZE/ORB fallback OpenCV 4.x/5.x aman, endpoint `/changes` aktif, Vitest 6/6 & Vite build sukses)*
 - [ ] **Task 16:** Verifikasi *Human-in-the-Loop* (*Optimistic UI*), ekspor ZIP *Active Learning*, dan generator **Laporan Sitrep PDF Offline** (`ReportLab`) — *Verify:* `pytest tests/integration/test_reviews_and_pdf.py -v`
 - [ ] **Task 17:** Paket *Plug-and-Play* Raspberry Pi 5 (`scripts/setup_rpi.sh`, unit `systemd`, Wi-Fi AP `AEROGUARD-SUMBAR`, `scripts/benchmark_edge.py`, & `README.md`) — *Verify:* `python scripts/benchmark_edge.py --backend onnx --frames 50`
 

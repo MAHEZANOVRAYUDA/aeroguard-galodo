@@ -1,6 +1,7 @@
 import type {
   GeoJsonFeatureCollection,
   KeyframeListResponse,
+  MissionChangesResponse,
   MissionListResponse,
   ProblemDetail,
   SimulateIngestResponse,
@@ -95,5 +96,17 @@ export const apiClient = {
         fps: 5,
       }),
     });
+  },
+
+  getMissionChanges(
+    missionId: string,
+    baselineMissionId?: string
+  ): Promise<MissionChangesResponse> {
+    const query = baselineMissionId
+      ? `?baseline_mission_id=${encodeURIComponent(baselineMissionId)}`
+      : "";
+    return requestJson<MissionChangesResponse>(
+      `/api/v1/missions/${encodeURIComponent(missionId)}/changes${query}`
+    );
   },
 };

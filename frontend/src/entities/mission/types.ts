@@ -170,3 +170,30 @@ export interface SimulateIngestResponse {
   status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
   message: string;
 }
+
+export interface ChangeDeltaItem {
+  change_type: "NEW_LANDSLIDE" | "FLOOD_EXPANSION" | "CHANNEL_BLOCKAGE";
+  pixel_count: number;
+  area_ratio: number;
+  bbox_xywh: number[];
+}
+
+export interface ChangePairItem {
+  baseline_frame_id: string;
+  current_frame_id: string;
+  distance_m: number;
+  alignment_status: "ALIGNED" | "UNALIGNED";
+  detector_used: "AKAZE" | "ORB" | "NONE";
+  inliers: number;
+  before_img_url: string;
+  after_img_url: string;
+  deltas: ChangeDeltaItem[];
+}
+
+export interface MissionChangesResponse {
+  mission_id: string;
+  baseline_mission_id: string;
+  total_pairs: number;
+  aligned_pairs: number;
+  pairs: ChangePairItem[];
+}

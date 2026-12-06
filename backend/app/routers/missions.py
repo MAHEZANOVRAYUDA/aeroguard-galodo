@@ -12,6 +12,8 @@ from fastapi.responses import FileResponse
 
 from backend.app.schemas import (
     ApiProblemError,
+    ChangeDeltaResponse,
+    ChangePairResponse,
     GeoJsonFeature,
     GeoJsonFeatureCollection,
     GeoJsonFeatureProperties,
@@ -19,6 +21,7 @@ from backend.app.schemas import (
     GeoJsonPolygonGeometry,
     KeyframeListResponse,
     KeyframeResponse,
+    MissionChangesResponse,
     MissionListResponse,
     MissionSummaryResponse,
     SimulateIngestRequest,
@@ -27,6 +30,7 @@ from backend.app.schemas import (
 from edge.adapters.ingest_watcher import MediaPair, compute_file_sha256
 from edge.adapters.sqlite_repo import SqliteRepository
 from edge.config import EdgeSettings
+from edge.domain.change_detection import align_and_detect_changes, match_closest_keyframes
 from edge.domain.entities import MissionStatus
 from edge.domain.georef import DEFAULT_DISCLAIMER
 from edge.main_edge import EdgePipeline
@@ -236,3 +240,112 @@ def get_mission_media(
         )
 
     return FileResponse(path=target, media_type="image/jpeg")
+
+
+@router.get("/missions/{mission_id}/changes", response_model=MissionChangesResponse)
+def get_mission_changes(
+    request: Request,
+    mission_id: str,
+    baseline_mission_id: str | None = Query(default=None),
+    max_distance_m: float = Query(default=20.0, ge=1.0, le=200.0),
+) -> MissionChangesResponse:
+    import cv2
+    import numpy as np
+
+    repo = _get_repo(request)
+    cur_mission = repo.get_mission(mission_id)
+    if cur_mission is None:
+        raise ApiProblemError(
+            status=404,
+            title="Mission Not Found",
+            detail=f"Misi dengan ID '{mission_id}' tidak ditemukan.",
+            problem_type="https://aeroguard.local/problems/mission-not-found",
+        )
+
+    base_id = baseline_mission_id or cur_mission.baseline_mission_id
+    if not base_id:
+        # Fallback to another completed mission if available, else compare with itself for preview
+        all_missions = repo.list_missions(limit=50)
+        other = next((m for m in all_missions if m.mission_id != mission_id), None)
+        base_id = other.mission_id if other is not None else mission_id
+
+    base_mission = repo.get_mission(base_id)
+    if base_mission is None:
+        raise ApiProblemError(
+            status=404,
+            title="Baseline Mission Not Found",
+            detail=f"Misi baseline '{base_id}' tidak ditemukan.",
+            problem_type="https://aeroguard.local/problems/baseline-not-found",
+        )
+
+    kfs_base = repo.list_keyframes_by_mission(base_id)
+    kfs_cur = repo.list_keyframes_by_mission(mission_id)
+    base_by_id = {k.frame_id: k for k in kfs_base}
+    cur_by_id = {k.frame_id: k for k in kfs_cur}
+
+    matched = match_closest_keyframes(
+        [{"frame_id": k.frame_id, "lat": k.lat, "lon": k.lon} for k in kfs_base],
+        [{"frame_id": k.frame_id, "lat": k.lat, "lon": k.lon} for k in kfs_cur],
+        max_distance_m=max_distance_m,
+    )
+
+    pair_responses: list[ChangePairResponse] = []
+    aligned_count = 0
+
+    for m in matched[:10]:
+        kf0 = base_by_id[m["baseline_frame_id"]]
+        kf1 = cur_by_id[m["current_frame_id"]]
+        img0 = cv2.imread(kf0.raw_img_path, cv2.IMREAD_COLOR)
+        img1 = cv2.imread(kf1.raw_img_path, cv2.IMREAD_COLOR)
+
+        if img0 is None or img1 is None:
+            pair_responses.append(
+                ChangePairResponse(
+                    baseline_frame_id=kf0.frame_id,
+                    current_frame_id=kf1.frame_id,
+                    distance_m=m["distance_m"],
+                    alignment_status="UNALIGNED",
+                    detector_used="NONE",
+                    inliers=0,
+                    before_img_url=f"/api/v1/media/{base_id}/overlay/{Path(kf0.overlay_img_path).name}",
+                    after_img_url=f"/api/v1/media/{mission_id}/overlay/{Path(kf1.overlay_img_path).name}",
+                    deltas=[],
+                )
+            )
+            continue
+
+        mask0 = np.zeros(img0.shape[:2], dtype=np.uint8)
+        mask1 = np.zeros(img1.shape[:2], dtype=np.uint8)
+        res = align_and_detect_changes(img0, mask0, img1, mask1, min_inliers=15)
+        if res.alignment_status == "ALIGNED":
+            aligned_count += 1
+
+        pair_responses.append(
+            ChangePairResponse(
+                baseline_frame_id=kf0.frame_id,
+                current_frame_id=kf1.frame_id,
+                distance_m=m["distance_m"],
+                alignment_status=res.alignment_status,
+                detector_used=res.detector_used,
+                inliers=res.inliers,
+                before_img_url=f"/api/v1/media/{base_id}/overlay/{Path(kf0.overlay_img_path).name}",
+                after_img_url=f"/api/v1/media/{mission_id}/overlay/{Path(kf1.overlay_img_path).name}",
+                deltas=[
+                    ChangeDeltaResponse(
+                        change_type=d.change_type,
+                        pixel_count=d.pixel_count,
+                        area_ratio=d.area_ratio,
+                        bbox_xywh=list(d.bbox_xywh),
+                    )
+                    for d in res.deltas
+                ],
+            )
+        )
+
+    return MissionChangesResponse(
+        mission_id=mission_id,
+        baseline_mission_id=base_id,
+        total_pairs=len(pair_responses),
+        aligned_pairs=aligned_count,
+        pairs=pair_responses,
+    )
