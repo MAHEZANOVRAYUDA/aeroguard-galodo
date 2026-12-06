@@ -8,12 +8,12 @@
 
 - [x] **Task 1:** Inisialisasi struktur monorepo, `.gitignore` Edge AI (`!models/*.hef`, `!models/*.onnx`), `edge/config.py` (Pydantic fail-fast), entitas domain, dan `sqlite_repo.py` (WAL + *Store-and-Forward*) — *Verify:* `pytest tests/unit/test_sqlite_queue.py -v` *(Selesai 2026-12-06: 14/14 unit tests lulus; whitelist `.gitignore` terverifikasi via `git check-ignore`)*
 - [x] **Task 2:** Parser `.SRT` DJI (`edge/adapters/srt_parser.py`) + generator video/`.SRT` simulasi Sumatera Barat (`ml_colab/scripts/synthetic_srt_gen.py`) — *Verify:* `pytest tests/unit/test_srt_parser.py -v` *(Selesai 2026-12-06: 20/20 unit tests lulus; generator menghasilkan `sample_lembah_anai.mp4` + `.srt` yang ter-parse kembali 50 titik GPS)*
-- [ ] **Task 3:** Pipeline OpenCV (`edge/adapters/cv_preprocess.py`): *cached pinhole undistort*, CLAHE-LAB (toggleable), dan *smart keyframe blur filter* — *Verify:* `pytest tests/unit/test_clahe_blur.py -v`
+- [x] **Task 3:** Pipeline OpenCV (`edge/adapters/cv_preprocess.py`): *cached pinhole undistort*, CLAHE-LAB (toggleable), dan *smart keyframe blur filter* — *Verify:* `pytest tests/unit/test_clahe_blur.py -v` *(Selesai 2026-12-06: 28/28 unit tests lulus; 1080p avg 18,56 ms/frame < 50 ms/frame)*
 
 ### Checkpoint 1 — Pondasi Data & Visi Komputer
-- [ ] Semua unit test Tasks 1–3 lulus (`pytest tests/unit/ -v`)
-- [ ] Video & `.SRT` simulasi Sumbar berhasil menghasilkan keyframe tajam + GPS
-- [ ] Git commit atomik checkpoint 1
+- [x] Semua unit test Tasks 1–3 lulus (`pytest tests/unit/ -v`)
+- [x] Video & `.SRT` simulasi Sumbar berhasil menghasilkan keyframe tajam + GPS
+- [x] Git commit atomik checkpoint 1
 
 - [ ] **Task 4:** Engine *Direct Georeferencing* (`georef.py`, `demnas_raster.py`, `osm_roads.py`, `scripts/fetch_sumbar_gis.py`) menggunakan proyeksi UTM 47S (`EPSG:32747`) → GeoJSON — *Verify:* `pytest tests/unit/test_georef.py -v`
 - [ ] **Task 5:** Hardware Abstraction Layer (`BaseInferenceEngine`, `OnnxInferenceEngine`, `HailoInferenceEngine` + fallback, `MockInferenceEngine`, `model_manifest.json`) — *Verify:* `pytest tests/unit/test_inference_hal.py -v`

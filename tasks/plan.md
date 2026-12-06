@@ -84,12 +84,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 3: Pipeline Pra-Pemrosesan OpenCV (Undistort, CLAHE-LAB & Smart Keyframe Filter)
 **Description:** Mengimplementasikan modul `edge/adapters/cv_preprocess.py` beserta file intrinsik nominal `models/camera_intrinsics.json` untuk melakukan *pinhole undistortion* dengan peta *remap* ter-cache, normalisasi **CLAHE pada kanal L (CIELAB)** yang dapat di-toggle via flag, serta penyaringan frame buram berbasis *Laplacian Variance* dan langkah jarak GPS.
 **Acceptance criteria:**
-- [ ] Fungsi `undistort()` menggunakan cache peta remap (tidak menghitung ulang `initUndistortRectifyMap` tiap frame).
-- [ ] Fungsi `apply_clahe_lab()` hanya memodifikasi kanal `L` dan mempertahankan dimensi `(H, W, 3)` RGB; dapat dinonaktifkan untuk kebutuhan ablasi.
-- [ ] Filter keyframe otomatis membuang frame buram ($\text{Var}(\nabla^2 I) < \tau$) dan memilih frame tajam saat seluruh jendela di bawah ambang.
+- [x] Fungsi `undistort()` menggunakan cache peta remap (tidak menghitung ulang `initUndistortRectifyMap` tiap frame).
+- [x] Fungsi `apply_clahe_lab()` hanya memodifikasi kanal `L` dan mempertahankan dimensi `(H, W, 3)` RGB; dapat dinonaktifkan untuk kebutuhan ablasi.
+- [x] Filter keyframe otomatis membuang frame buram ($\text{Var}(\nabla^2 I) < \tau$) dan memilih frame tajam saat seluruh jendela di bawah ambang.
 **Verification:**
-- [ ] Tests pass: `pytest tests/unit/test_clahe_blur.py -v`
-- [ ] Manual check: Bandingkan waktu proses 10 frame (harus < 50 ms/frame di CPU laptop).
+- [x] Tests pass: `pytest tests/unit/test_clahe_blur.py -v`
+- [x] Manual check: Bandingkan waktu proses 10 frame (harus < 50 ms/frame di CPU laptop).
 **Dependencies:** Task 1, Task 2
 **Files likely touched:**
 - `edge/adapters/cv_preprocess.py`, `models/camera_intrinsics.json`, `tests/unit/test_clahe_blur.py`
@@ -98,9 +98,9 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 ---
 
 ### Checkpoint 1 — Pondasi Data & Visi Komputer (Setelah Tasks 1–3)
-- [ ] `pytest tests/unit/ -v` hijau 100%.
-- [ ] Video & `.SRT` simulasi Sumatera Barat berhasil diekstrak menjadi keyframe tajam + koordinat GPS.
-- [ ] Commit git atomik: `feat(edge): foundation sqlite wal, dji srt parser, and opencv preprocessing`.
+- [x] `pytest tests/unit/ -v` hijau 100%.
+- [x] Video & `.SRT` simulasi Sumatera Barat berhasil diekstrak menjadi keyframe tajam + koordinat GPS.
+- [x] Commit git atomik: `feat(edge): foundation sqlite wal, dji srt parser, and opencv preprocessing`.
 
 ---
 

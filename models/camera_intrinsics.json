@@ -1,0 +1,13 @@
+{
+  "camera_model": "DJI_Mini_4_Pro_4K_Wide",
+  "image_width": 1920,
+  "image_height": 1080,
+  "camera_matrix": [
+    [1420.0, 0.0, 960.0],
+    [0.0, 1420.0, 540.0],
+    [0.0, 0.0, 1.0]
+  ],
+  "dist_coeffs": [-0.021, 0.008, 0.0, 0.0, 0.0],
+  "sensor_hfov_deg": 82.1,
+  "is_calibrated": false
+}
