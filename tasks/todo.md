@@ -37,7 +37,7 @@
 ## Fase 2 — Pipeline Dataset, Training AI & Ekspor Model (Google Colab Pro — Paralel)
 
 - [x] **Task 9:** Konfigurasi `classes_galodo.yaml`, `train_config.yaml`, `dataset_mapper.py`, & Notebook `01_dataset_prep_and_split.ipynb` (*FloodNet/RescueNet/UAV-Landslide* + **Location-Disjoint Split**) — *Verify:* `pytest tests/unit/test_dataset_mapper.py -v` *(Selesai 2026-12-06: 12/12 unit tests lulus, total 57/57 pytest hijau; JSON NB-01 tervalidasi via `python -m json.tool`)*
-- [ ] **Task 10:** Notebook `02_train_baseline_floodnet_rescuenet.ipynb` siap *Run All* (`YOLOv8s-seg` & `SegFormer-B0 BN` + `Albumentations` + checkpoint Drive)
+- [x] **Task 10:** Notebook `02_train_baseline_floodnet_rescuenet.ipynb` siap *Run All* (`YOLOv8s-seg` & `SegFormer-B0 BN` + `Albumentations` + checkpoint Drive) *(Selesai 2026-12-06: JSON tervalidasi, mendukung `segformer-b0-bn` & `yolov8s-seg`, AMP, lockstep Albumentations + grid preview, auto-checkpoint `baseline_best.pt` & CSV)*
 - [ ] **Task 11:** Notebook `03_finetune_clahe_sumbar_galodo.ipynb` siap *Run All* (*Fine-tuning* adaptasi tropis + **Ablasi CLAHE-LAB vs Tanpa CLAHE**)
 - [ ] **Task 12:** Helper `calibration_ece.py` + Notebook `04_ablation_ece_and_onnx_export.ipynb` (mIoU/F1, **Temperature Scaling ECE**, ekspor & verifikasi `models/galodo_seg.onnx` + `model_manifest.json`) — *Verify:* `pytest tests/unit/test_calibration_ece.py -v`
 - [ ] **Task 13:** Notebook `05_hailo_dfc_int8_compile_and_eval.ipynb` (Kompilasi Hailo DFC `.onnx` → `.hef` INT8 **PTQ vs QAT**, 1.024 citra kalibrasi, tabel ablasi jurnal)

@@ -219,11 +219,11 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 10: Notebook Pre-Training Baseline (`02_train_baseline_floodnet_rescuenet.ipynb`)
 **Description:** Membangun **Notebook 02** siap *Run All* di Google Colab Pro (GPU L4/T4/A100) yang melatih model utama **`YOLOv8s-seg`** dan **`SegFormer-B0 (BN)`** pada dataset terstandar dengan augmentasi `Albumentations` tersinkronisasi, *mixed precision* (`AMP`), checkpoint otomatis ke Google Drive, dan pencatatan kurva loss/mIoU per epoch.
 **Acceptance criteria:**
-- [ ] Notebook mendukung pemilihan model (`model_arch = "yolov8s-seg" | "segformer-b0-bn"`) dari `train_config.yaml`.
-- [ ] Augmentasi citra dan masker berjalan dalam *lockstep* (`Albumentations`) dan menampilkan grid visualisasi sampel augmentasi sebelum training dimulai.
-- [ ] Menyimpan checkpoint terbaik (`baseline_best.pt`) dan log CSV metrik otomatis ke Google Drive agar aman jika sesi Colab terputus.
+- [x] Notebook mendukung pemilihan model (`model_arch = "yolov8s-seg" | "segformer-b0-bn"`) dari `train_config.yaml`.
+- [x] Augmentasi citra dan masker berjalan dalam *lockstep* (`Albumentations`) dan menampilkan grid visualisasi sampel augmentasi sebelum training dimulai.
+- [x] Menyimpan checkpoint terbaik (`baseline_best.pt`) dan log CSV metrik otomatis ke Google Drive agar aman jika sesi Colab terputus.
 **Verification:**
-- [ ] Manual check: Validasi sintaks notebook + *dry-run* 1 batch di Colab / fungsi helper lokal.
+- [x] Manual check: Validasi sintaks notebook + *dry-run* 1 batch di Colab / fungsi helper lokal.
 **Dependencies:** Task 9
 **Files likely touched:**
 - `ml_colab/notebooks/02_train_baseline_floodnet_rescuenet.ipynb`
