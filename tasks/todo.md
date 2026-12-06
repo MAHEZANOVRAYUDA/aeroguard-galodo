@@ -24,7 +24,7 @@
 - [x] Menaruh video + `.SRT` simulasi ke `data/incoming/` otomatis menghasilkan GeoJSON & entri `sync_queue` SQLite
 - [x] Git commit atomik checkpoint 2
 
-- [ ] **Task 7:** Local Offline Web-GIS API (`backend/app/`: FastAPI + Pydantic v2 + RFC 7807 + endpoint misi/GeoJSON/health/simulate-ingest) — *Verify:* `pytest tests/integration/test_api_contracts.py -v`
+- [x] **Task 7:** Local Offline Web-GIS API (`backend/app/`: FastAPI + Pydantic v2 + RFC 7807 + endpoint misi/GeoJSON/health/simulate-ingest) — *Verify:* `pytest tests/integration/test_api_contracts.py -v` *(Selesai 2026-12-06: 45/45 tests lulus; `/docs` 200 OK, 7 endpoint OpenAPI, RFC 7807 `application/problem+json` terverifikasi)*
 - [ ] **Task 8:** Offline Web-GIS Dashboard MVP (`frontend/`: React + TypeScript + Vite + Tailwind + MapLibre GL JS + PMTiles offline + 6 UI States + build statis `frontend/dist/`) — *Verify:* `cd frontend; npm run test -- --run; npm run build`
 
 ### Checkpoint 3 — Fase 1 MVP Siap Demo Offline di Laptop!

@@ -162,12 +162,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 7: Local Offline Web-GIS API (FastAPI + Pydantic v2 + RFC 7807)
 **Description:** Membangun layanan API lokal di `backend/app/` yang membaca database SQLite (mode WAL), menyediakan endpoint `/api/v1/system/health`, `/api/v1/missions`, `/api/v1/missions/{id}/geojson`, `/api/v1/missions/{id}/keyframes`, `/api/v1/missions/simulate-ingest`, `/api/v1/sync/queue`, menyajikan gambar *overlay* & *static frontend*, serta menerapkan amplop error **RFC 7807**.
 **Acceptance criteria:**
-- [ ] Seluruh endpoint tervalidasi ketat oleh skema Pydantic v2 (nol `Any` tidak tervalidasi) dan mengembalikan `application/problem+json` (RFC 7807) pada status 400/404/422/500.
-- [ ] Endpoint `/api/v1/missions/{id}/geojson` mengembalikan `FeatureCollection` valid lengkap dengan disclaimer verifikasi operator.
-- [ ] Endpoint `/api/v1/missions/simulate-ingest` memungkinkan pemicuan misi uji langsung dari UI Laptop.
+- [x] Seluruh endpoint tervalidasi ketat oleh skema Pydantic v2 (nol `Any` tidak tervalidasi) dan mengembalikan `application/problem+json` (RFC 7807) pada status 400/404/422/500.
+- [x] Endpoint `/api/v1/missions/{id}/geojson` mengembalikan `FeatureCollection` valid lengkap dengan disclaimer verifikasi operator.
+- [x] Endpoint `/api/v1/missions/simulate-ingest` memungkinkan pemicuan misi uji langsung dari UI Laptop.
 **Verification:**
-- [ ] Tests pass: `pytest tests/integration/test_api_contracts.py -v`
-- [ ] Manual check: Jalankan `uvicorn backend.app.main:app --port 8000` dan buka `http://127.0.0.1:8000/docs`.
+- [x] Tests pass: `pytest tests/integration/test_api_contracts.py -v`
+- [x] Manual check: Jalankan `uvicorn backend.app.main:app --port 8000` dan buka `http://127.0.0.1:8000/docs`.
 **Dependencies:** Task 6
 **Files likely touched:**
 - `backend/app/main.py`, `backend/app/schemas.py`, `backend/app/routers/missions.py`, `backend/app/routers/system.py`, `tests/integration/test_api_contracts.py`

@@ -97,6 +97,17 @@ def test_full_edge_pipeline_processes_video_srt_and_enforces_sha256_idempotency(
 
 
 def test_edge_daemon_does_not_import_web_server_dependencies() -> None:
-    # Verify architectural separation: edge daemon stays decoupled from FastAPI/Uvicorn
-    assert "fastapi" not in sys.modules
-    assert "uvicorn" not in sys.modules
+    import subprocess
+
+    # Verify architectural separation in a fresh Python process (isolated from API tests)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import edge.main_edge, sys; assert 'fastapi' not in sys.modules and 'uvicorn' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
