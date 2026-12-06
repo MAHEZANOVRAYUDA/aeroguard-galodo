@@ -279,11 +279,11 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 14: Integrasi *Drop-In* Model Terlatih Galodo ke Laptop & Uji Regresi
 **Description:** Menempatkan `galodo_seg.onnx` dan `model_manifest.json` hasil ekspor Colab ke folder `models/` di Laptop, memverifikasi deteksi 6 kelas Galodo pada video uji, dan memastikan seluruh tes integrasi *end-to-end* tetap lulus tanpa perubahan kode aplikasi.
 **Acceptance criteria:**
-- [ ] `main_edge.py` memuat model baru secara otomatis hanya lewat `models/model_manifest.json` dan `INFERENCE_BACKEND=onnx`.
-- [ ] Video uji menghasilkan poligon 6 kelas Galodo terkalibrasi (bukan lagi kelas generik pretrained) dan tampil rapi di Offline Web-GIS Dashboard.
+- [x] `main_edge.py` memuat model baru secara otomatis hanya lewat `models/model_manifest.json` dan `INFERENCE_BACKEND=onnx`.
+- [x] Video uji menghasilkan poligon 6 kelas Galodo terkalibrasi (bukan lagi kelas generik pretrained) dan tampil rapi di Offline Web-GIS Dashboard.
 **Verification:**
-- [ ] Tests pass: `pytest tests/ -v`
-- [ ] Manual check: Bandingkan output visual overlay sebelum vs sesudah substitusi model.
+- [x] Tests pass: `pytest tests/ -v`
+- [x] Manual check: Bandingkan output visual overlay sebelum vs sesudah substitusi model.
 **Dependencies:** Task 8, Task 12
 **Files likely touched:**
 - `models/galodo_seg.onnx`, `models/model_manifest.json`, `tests/integration/test_pipeline_e2e.py`

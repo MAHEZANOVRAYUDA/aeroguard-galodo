@@ -111,3 +111,70 @@ def test_edge_daemon_does_not_import_web_server_dependencies() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_drop_in_colab_manifest_updates_model_version_and_temperature_without_code_change(
+    tmp_path: Path,
+) -> None:
+    """Task 14: Verify drop-in substitution of Colab-exported ONNX + model_manifest.json."""
+    import shutil
+    from ml_colab.scripts.calibration_ece import build_model_manifest
+
+    watch_dir = tmp_path / "incoming"
+    storage_dir = tmp_path / "storage"
+    db_path = tmp_path / "aeroguard_dropin.db"
+    demnas_path = tmp_path / "gis" / "demnas.tif"
+    osm_path = tmp_path / "gis" / "roads.geojson"
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+
+    # Simulate dropping in exported galodo_seg.onnx + calibrated model_manifest.json from Colab NB-04
+    dropin_onnx = models_dir / "galodo_seg.onnx"
+    shutil.copy2(Path("models/galodo_seg.onnx"), dropin_onnx)
+    dropin_manifest = models_dir / "model_manifest.json"
+    manifest_payload = build_model_manifest(
+        model_version="galodo-seg-colab-v1.0",
+        architecture="segformer-b0-bn",
+        input_width=512,
+        input_height=512,
+        temperature=1.42,
+        confidence_threshold=0.35,
+    )
+    dropin_manifest.write_text(json.dumps(manifest_payload, indent=2), encoding="utf-8")
+
+    generate_demo_lembah_anai_gis(demnas_out=demnas_path, osm_out=osm_path)
+    generate_synthetic_lembah_anai_mission(
+        output_dir=watch_dir,
+        stem="lembah_anai_dropin",
+        duration_sec=2,
+        fps=5,
+        width=640,
+        height=360,
+    )
+
+    settings = EdgeSettings(
+        _env_file=None,
+        app_env="laptop_dev",
+        inference_backend="onnx",
+        model_path=dropin_onnx,
+        model_manifest_path=dropin_manifest,
+        camera_intrinsics_path=Path("models/camera_intrinsics.json"),
+        demnas_raster_path=demnas_path,
+        osm_roads_path=osm_path,
+        watch_dir=watch_dir,
+        storage_dir=storage_dir,
+        sqlite_db_path=db_path,
+    )
+
+    pipeline = EdgePipeline(settings)
+    processed = pipeline.scan_and_process_once()
+    assert len(processed) == 1
+    mission_id = processed[0]
+
+    geojson_artifact = storage_dir / "missions" / mission_id / "hazards.geojson"
+    fc = json.loads(geojson_artifact.read_text(encoding="utf-8"))
+    assert fc["metadata"]["model_version"] == "galodo-seg-colab-v1.0"
+    assert fc["metadata"]["inference_backend"].startswith("onnx")
+    assert len(fc["features"]) >= 1
+    for feat in fc["features"]:
+        assert 0.0 <= feat["properties"]["confidence_cal"] <= 1.0

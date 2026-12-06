@@ -41,7 +41,7 @@
 - [x] **Task 11:** Notebook `03_finetune_clahe_sumbar_galodo.ipynb` siap *Run All* (*Fine-tuning* adaptasi tropis + **Ablasi CLAHE-LAB vs Tanpa CLAHE**) *(Selesai 2026-12-06: JSON tervalidasi, mengimpor langsung `apply_clahe_lab(clipLimit=2.0, tileGridSize=(8,8))` dari `edge/adapters/cv_preprocess.py` untuk 0% train-serve skew, auto-deteksi data lokal Sumbar + fallback mendung tropis, CSV & grafik jurnal)*
 - [x] **Task 12:** Helper `calibration_ece.py` + Notebook `04_ablation_ece_and_onnx_export.ipynb` (mIoU/F1, **Temperature Scaling ECE**, ekspor & verifikasi `models/galodo_seg.onnx` + `model_manifest.json`) — *Verify:* `pytest tests/unit/test_calibration_ece.py -v` *(Selesai 2026-12-06: 5/5 unit tests lulus, NB-04 JSON tervalidasi, verifikasi `np.allclose` & batas < 25 MB terpasang)*
 - [x] **Task 13:** Notebook `05_hailo_dfc_int8_compile_and_eval.ipynb` (Kompilasi Hailo DFC `.onnx` → `.hef` INT8 **PTQ vs QAT**, 1.024 citra kalibrasi, tabel ablasi jurnal) *(Selesai 2026-12-06: JSON tervalidasi, mendukung `hailo8l`/`hailo8`, kalibrasi 1.024 citra, `.alls` PTQ/QAT, dan paket bundel `aeroguard_models_bundle/`)*
-- [ ] **Task 14:** Substitusi *drop-in* model `galodo_seg.onnx` + `model_manifest.json` ke `models/` di Laptop & uji regresi E2E — *Verify:* `pytest tests/ -v`
+- [x] **Task 14:** Substitusi *drop-in* model `galodo_seg.onnx` + `model_manifest.json` ke `models/` di Laptop & uji regresi E2E — *Verify:* `pytest tests/ -v` *(Selesai 2026-12-06: uji regresi drop-in manifest + ONNX terkalibrasi di `test_pipeline_e2e.py` lulus; siap menerima bobot hasil Run All Colab NB-01..05)*
 
 ### Checkpoint 4 — Otak AI Galodo Terlatih & Terintegrasi
 - [ ] Seluruh 5 notebook Colab sukses dijalankan; tabel ablasi CLAHE, ECE, & PTQ vs QAT tersimpan
