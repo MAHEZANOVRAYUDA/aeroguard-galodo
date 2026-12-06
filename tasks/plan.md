@@ -107,12 +107,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 4: Engine *Direct Georeferencing* (DEMNAS + UTM 47S → GeoJSON) & Overlay Jalan OSM
 **Description:** Membangun logika domain `edge/domain/georef.py`, pembaca raster **DEMNAS BIG** (`edge/adapters/demnas_raster.py` dengan fallback elegan ke `rel_alt`), dan detektor perpotongan jaringan jalan **OSM Sumatera Barat** (`edge/adapters/osm_roads.py`) plus utilitas penyiapan data spasial Sumbar (`scripts/fetch_sumbar_gis.py`).
 **Acceptance criteria:**
-- [ ] Proyeksi piksel Nadir ($-90^\circ$) menghasilkan koordinat WGS84 (`EPSG:4326`) dan luas metrik akurat menggunakan proyeksi UTM Zona 47S (`EPSG:32747`).
-- [ ] Uji metrologi sintetis: kotak piksel simulasi $4\text{m}\times 4\text{m}$ pada $H_{\text{AGL}} = 70\text{m}$ menghasilkan luas terhitung dalam toleransi galat $< 1\%$.
-- [ ] Poligon yang memotong geometri jalan OSM otomatis ditandai `intersects_road=True` beserta nama ruas jalannya, dan output memenuhi skema `GeoJSON FeatureCollection` di `DESIGN.md`.
+- [x] Proyeksi piksel Nadir ($-90^\circ$) menghasilkan koordinat WGS84 (`EPSG:4326`) dan luas metrik akurat menggunakan proyeksi UTM Zona 47S (`EPSG:32747`).
+- [x] Uji metrologi sintetis: kotak piksel simulasi $4\text{m}\times 4\text{m}$ pada $H_{\text{AGL}} = 70\text{m}$ menghasilkan luas terhitung dalam toleransi galat $< 1\%$.
+- [x] Poligon yang memotong geometri jalan OSM otomatis ditandai `intersects_road=True` beserta nama ruas jalannya, dan output memenuhi skema `GeoJSON FeatureCollection` di `DESIGN.md`.
 **Verification:**
-- [ ] Tests pass: `pytest tests/unit/test_georef.py -v`
-- [ ] Manual check: Buka hasil file `.geojson` uji di QGIS / geojson.io dan pastikan jatuh tepat di koridor Lembah Anai, Sumatera Barat.
+- [x] Tests pass: `pytest tests/unit/test_georef.py -v`
+- [x] Manual check: Buka hasil file `.geojson` uji di QGIS / geojson.io dan pastikan jatuh tepat di koridor Lembah Anai, Sumatera Barat.
 **Dependencies:** Task 1, Task 3
 **Files likely touched:**
 - `edge/ports/spatial_port.py`, `edge/domain/georef.py`, `edge/adapters/demnas_raster.py`, `edge/adapters/osm_roads.py`, `scripts/fetch_sumbar_gis.py`, `tests/unit/test_georef.py`
