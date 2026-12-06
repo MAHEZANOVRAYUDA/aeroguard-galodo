@@ -167,6 +167,14 @@ def project_pixel_ring_to_wgs84(
     if not poly_utm.is_valid:
         poly_utm = poly_utm.buffer(0)
 
+    if poly_utm.is_empty or poly_utm.area <= 0.0:
+        return ProjectedRing(
+            ring_wgs84=wgs84_coords,
+            area_m2=0.0,
+            centroid_lat=float(center_lat),
+            centroid_lon=float(center_lon),
+        )
+
     area_m2 = float(poly_utm.area)
     centroid_utm = poly_utm.centroid
     centroid_lon, centroid_lat = _UTM47S_TO_WGS84.transform(centroid_utm.x, centroid_utm.y)

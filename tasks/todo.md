@@ -17,12 +17,12 @@
 
 - [x] **Task 4:** Engine *Direct Georeferencing* (`georef.py`, `demnas_raster.py`, `osm_roads.py`, `scripts/fetch_sumbar_gis.py`) menggunakan proyeksi UTM 47S (`EPSG:32747`) → GeoJSON — *Verify:* `pytest tests/unit/test_georef.py -v` *(Selesai 2026-12-06: 33/33 unit tests lulus; uji metrologi sintetis 4×4m galat < 1%, DEMNAS + OSM Sumbar terverifikasi)*
 - [x] **Task 5:** Hardware Abstraction Layer (`BaseInferenceEngine`, `OnnxInferenceEngine`, `HailoInferenceEngine` + fallback, `MockInferenceEngine`, `model_manifest.json`) — *Verify:* `pytest tests/unit/test_inference_hal.py -v` *(Selesai 2026-12-06: 39/39 unit tests lulus; ONNX CPU latency 6,21 ms/frame, Hailo import guard + DEGRADED fallback terverifikasi)*
-- [ ] **Task 6:** Standalone Edge Inference Daemon (`edge/main_edge.py` < 200 MB RAM) + *Auto-Ingest watcher* idempoten + uji integrasi E2E — *Verify:* `pytest tests/integration/test_pipeline_e2e.py -v`
+- [x] **Task 6:** Standalone Edge Inference Daemon (`edge/main_edge.py` < 200 MB RAM) + *Auto-Ingest watcher* idempoten + uji integrasi E2E — *Verify:* `pytest tests/integration/test_pipeline_e2e.py -v` *(Selesai 2026-12-06: 41/41 tests lulus; `main_edge.py --once` RAM 149–166 MB < 200 MB, 15 poligon GeoJSON, sync_queue 392 B, SHA-256 idempoten)*
 
 ### Checkpoint 2 — Pipeline Edge End-to-End Hidup
-- [ ] Seluruh unit & integration test Edge lulus (`pytest tests/ -v`)
-- [ ] Menaruh video + `.SRT` simulasi ke `data/incoming/` otomatis menghasilkan GeoJSON & entri `sync_queue` SQLite
-- [ ] Git commit atomik checkpoint 2
+- [x] Seluruh unit & integration test Edge lulus (`pytest tests/ -v`)
+- [x] Menaruh video + `.SRT` simulasi ke `data/incoming/` otomatis menghasilkan GeoJSON & entri `sync_queue` SQLite
+- [x] Git commit atomik checkpoint 2
 
 - [ ] **Task 7:** Local Offline Web-GIS API (`backend/app/`: FastAPI + Pydantic v2 + RFC 7807 + endpoint misi/GeoJSON/health/simulate-ingest) — *Verify:* `pytest tests/integration/test_api_contracts.py -v`
 - [ ] **Task 8:** Offline Web-GIS Dashboard MVP (`frontend/`: React + TypeScript + Vite + Tailwind + MapLibre GL JS + PMTiles offline + 6 UI States + build statis `frontend/dist/`) — *Verify:* `cd frontend; npm run test -- --run; npm run build`

@@ -139,12 +139,12 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 #### Task 6: Standalone Edge Inference Daemon (`main_edge.py`) & *Auto-Ingest Watcher*
 **Description:** Merakit seluruh Lapisan 1–3 ke dalam daemon *headless* `edge/main_edge.py` dan `edge/adapters/ingest_watcher.py` yang memantau `WATCH_DIR`, menjalankan pipeline penuh (idempotensi SHA-256 → keyframe → CLAHE → HAL inferensi → proyeksi GeoJSON → overlay jalan → simpan SQLite & antrean *Store-and-Forward*), serta mencatat telemetri RAM/CPU/SSD.
 **Acceptance criteria:**
-- [ ] Menaruh pasangan `sample.mp4` + `sample.srt` ke `data/incoming/` otomatis memicu pemrosesan penuh sampai status misi `COMPLETED` dan poligon GeoJSON + *overlay image* tersimpan.
-- [ ] Memasukkan file yang sama kedua kalinya dilewati secara idempoten (tidak ada data ganda di SQLite).
-- [ ] Jejak memori proses `main_edge.py` terukur dan dicatat (target operasional < 200 MB pada mode Edge).
+- [x] Menaruh pasangan `sample.mp4` + `sample.srt` ke `data/incoming/` otomatis memicu pemrosesan penuh sampai status misi `COMPLETED` dan poligon GeoJSON + *overlay image* tersimpan.
+- [x] Memasukkan file yang sama kedua kalinya dilewati secara idempoten (tidak ada data ganda di SQLite).
+- [x] Jejak memori proses `main_edge.py` terukur dan dicatat (target operasional < 200 MB pada mode Edge).
 **Verification:**
-- [ ] Tests pass: `pytest tests/integration/test_pipeline_e2e.py -v`
-- [ ] Manual check: Jalankan `python edge/main_edge.py --once` pada video simulasi Sumbar dan periksa baris baru di `data/aeroguard.db`.
+- [x] Tests pass: `pytest tests/integration/test_pipeline_e2e.py -v`
+- [x] Manual check: Jalankan `python edge/main_edge.py --once` pada video simulasi Sumbar dan periksa baris baru di `data/aeroguard.db`.
 **Dependencies:** Task 3, Task 4, Task 5
 **Files likely touched:**
 - `edge/adapters/ingest_watcher.py`, `edge/main_edge.py`, `tests/integration/test_pipeline_e2e.py`
@@ -153,9 +153,9 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 ---
 
 ### Checkpoint 2 — Pipeline Edge End-to-End Hidup (Setelah Tasks 4–6)
-- [ ] Seluruh *unit* & *integration test* Edge lulus (`pytest tests/ -v`).
-- [ ] Video + `.SRT` simulasi mengalir otomatis menjadi GeoJSON + entri antrean offline SQLite di Laptop.
-- [ ] Commit git atomik: `feat(edge): georeferencing engine, inference HAL, and standalone edge daemon`.
+- [x] Seluruh *unit* & *integration test* Edge lulus (`pytest tests/ -v`).
+- [x] Video + `.SRT` simulasi mengalir otomatis menjadi GeoJSON + entri antrean offline SQLite di Laptop.
+- [x] Commit git atomik: `feat(edge): georeferencing engine, inference HAL, and standalone edge daemon`.
 
 ---
 
