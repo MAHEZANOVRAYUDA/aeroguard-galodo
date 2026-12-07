@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request
+import psutil
+from fastapi import APIRouter, Depends, Query
 
+from backend.app.dependencies import get_repo, get_settings, get_sync_queue
 from backend.app.schemas import (
     SyncQueueItemResponse,
     SyncQueueListResponse,
@@ -13,37 +17,68 @@ from backend.app.schemas import (
     SystemHealthResponse,
     TelemetrySummary,
 )
-from edge.adapters.sqlite_repo import SqliteRepository
 from edge.config import EdgeSettings
-from edge.main_edge import collect_system_telemetry
+from edge.ports.storage_port import MissionRepository, SyncQueuePort
 
 router = APIRouter(prefix="/api/v1", tags=["system"])
 
 
-def _get_repo(request: Request) -> SqliteRepository:
-    return request.app.state.repo
+def _read_lightweight_telemetry(storage_dir: Path) -> TelemetrySummary:
+    """Collect RAM, SSD, and Linux thermal telemetry without importing OpenCV/ONNX."""
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    proc = psutil.Process()
+    ram_used_mb = round(proc.memory_info().rss / (1024.0 * 1024.0), 2)
+    disk = psutil.disk_usage(str(storage_dir.resolve()))
+    ssd_free_gb = round(disk.free / (1024.0 ** 3), 2)
 
+    cpu_temp_c: float | None = None
+    thermal_file = Path("/sys/class/thermal/thermal_zone0/temp")
+    if thermal_file.exists():
+        try:
+            cpu_temp_c = round(float(thermal_file.read_text(encoding="utf-8").strip()) / 1000.0, 1)
+        except Exception:
+            cpu_temp_c = None
 
-def _get_settings(request: Request) -> EdgeSettings:
-    return request.app.state.settings
+    return TelemetrySummary(
+        recorded_at=datetime.now(timezone.utc).isoformat(),
+        cpu_temp_c=cpu_temp_c,
+        npu_temp_c=None,
+        ram_used_mb=ram_used_mb,
+        ssd_free_gb=ssd_free_gb,
+        battery_pct=None,
+        network_state="offline",
+    )
 
 
 @router.get("/system/health", response_model=SystemHealthResponse)
-def get_system_health(request: Request) -> SystemHealthResponse:
-    repo = _get_repo(request)
-    settings = _get_settings(request)
-
+def get_system_health(
+    repo: MissionRepository = Depends(get_repo),
+    sync_queue: SyncQueuePort = Depends(get_sync_queue),
+    settings: EdgeSettings = Depends(get_settings),
+) -> SystemHealthResponse:
+    live_telemetry = _read_lightweight_telemetry(settings.storage_dir)
     latest = repo.get_latest_telemetry()
-    if latest is None:
-        live = collect_system_telemetry(settings.storage_dir, network_state="offline")
+    telemetry_age_sec: int | None = None
+    telemetry_stale = False
+
+    if latest is not None and latest.recorded_at:
+        try:
+            recorded_dt = datetime.fromisoformat(latest.recorded_at.replace("Z", "+00:00"))
+            age = int(max(0.0, (datetime.now(timezone.utc) - recorded_dt).total_seconds()))
+            telemetry_age_sec = age
+            telemetry_stale = age > 180
+        except Exception:
+            telemetry_stale = True
+
+    if latest is None or telemetry_stale:
         telemetry = TelemetrySummary(
-            recorded_at=live.recorded_at,
-            cpu_temp_c=live.cpu_temp_c,
-            npu_temp_c=live.npu_temp_c,
-            ram_used_mb=live.ram_used_mb,
-            ssd_free_gb=live.ssd_free_gb,
-            battery_pct=live.battery_pct,
-            network_state=live.network_state,
+            recorded_at=live_telemetry.recorded_at,
+            cpu_temp_c=live_telemetry.cpu_temp_c,
+            npu_temp_c=None,
+            ram_used_mb=live_telemetry.ram_used_mb,
+            ssd_free_gb=live_telemetry.ssd_free_gb,
+            battery_pct=latest.battery_pct if latest is not None else None,
+            network_state=latest.network_state if latest is not None else "offline",
         )
     else:
         telemetry = TelemetrySummary(
@@ -56,9 +91,7 @@ def get_system_health(request: Request) -> SystemHealthResponse:
             network_state=latest.network_state,
         )
 
-    pending_cnt = len(repo.list_queue(status="pending", limit=1000))
-    failed_cnt = len(repo.list_queue(status="failed", limit=1000))
-    sent_cnt = len(repo.list_queue(status="sent", limit=1000))
+    counts = sync_queue.count_queue_by_status()
 
     status: Literal["ONLINE", "DEGRADED", "OFFLINE"] = "ONLINE"
     if settings.inference_backend != "mock" and not settings.model_path.exists():
@@ -71,21 +104,23 @@ def get_system_health(request: Request) -> SystemHealthResponse:
         model_path=str(settings.model_path),
         telemetry=telemetry,
         sync_queue=SyncQueueSummary(
-            pending=pending_cnt,
-            failed=failed_cnt,
-            sent=sent_cnt,
+            pending=counts["pending"],
+            failed=counts["failed"],
+            sent=counts["sent"],
         ),
+        telemetry_age_sec=telemetry_age_sec,
+        telemetry_stale=telemetry_stale,
     )
 
 
 @router.get("/sync/queue", response_model=SyncQueueListResponse)
-def get_sync_queue(
-    request: Request,
+def get_sync_queue_items(
+    sync_queue: SyncQueuePort = Depends(get_sync_queue),
     status: Literal["pending", "sent", "failed"] | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> SyncQueueListResponse:
-    repo = _get_repo(request)
-    rows = repo.list_queue(status=status, limit=limit)
+    rows = sync_queue.list_queue(status=status, limit=limit)
+    total = sync_queue.count_queue(status=status)
     items = [
         SyncQueueItemResponse(
             id=int(row.id or 0),
@@ -98,4 +133,4 @@ def get_sync_queue(
         )
         for row in rows
     ]
-    return SyncQueueListResponse(total=len(items), items=items)
+    return SyncQueueListResponse(total=total, items=items)

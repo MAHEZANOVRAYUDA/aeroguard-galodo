@@ -108,6 +108,20 @@ def test_hitl_review_active_learning_zip_and_offline_pdf_sitrep(tmp_path: Path) 
     assert len(pdf_res.content) > 1000
     assert elapsed < 2.0
 
+    # Verify related_poly_ids bulk review works cleanly
+    if len(features) >= 2:
+        p_main = features[0]["id"]
+        p_rel = features[1]["id"]
+        bulk_res = client.post(
+            f"/api/v1/polygons/{p_main}/review",
+            json={"verdict": "confirmed", "related_poly_ids": [p_rel]},
+        )
+        assert bulk_res.status_code == 200
+        geo_bulk = client.get(f"/api/v1/missions/{mission_id}/geojson?consolidated=false").json()
+        statuses = {f["id"]: f["properties"]["review_status"] for f in geo_bulk["features"]}
+        assert statuses[p_main] == "confirmed"
+        assert statuses[p_rel] == "confirmed"
+
     # 4. 404 RFC 7807 on unknown polygon
     missing_res = client.post(
         "/api/v1/polygons/POLY-NONEXISTENT/review",

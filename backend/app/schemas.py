@@ -66,6 +66,8 @@ class SystemHealthResponse(BaseModel):
     model_path: str
     telemetry: TelemetrySummary
     sync_queue: SyncQueueSummary
+    telemetry_age_sec: int | None = None
+    telemetry_stale: bool = False
 
 
 class SyncQueueItemResponse(BaseModel):
@@ -101,6 +103,7 @@ class MissionSummaryResponse(BaseModel):
     total_landslide_m2: float
     blocked_roads_count: int
     baseline_mission_id: str | None = None
+    is_simulation: bool = False
 
 
 class MissionListResponse(BaseModel):
@@ -154,6 +157,8 @@ class GeoJsonFeatureProperties(BaseModel):
     road_name: str | None = None
     frame_id: str
     review_status: Literal["pending", "confirmed", "rejected"]
+    source_count: int = 1
+    member_poly_ids: list[str] = Field(default_factory=list)
 
 
 class GeoJsonFeature(BaseModel):
@@ -194,6 +199,17 @@ class SimulateIngestRequest(BaseModel):
     )
     duration_sec: int = Field(default=5, ge=2, le=30)
     fps: int = Field(default=5, ge=1, le=15)
+    scenario: Literal["galodo_event", "baseline"] = "galodo_event"
+
+
+class BasemapInfoResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pmtiles_available: bool
+    pmtiles_url: str | None = None
+    roads_available: bool
+    roads_url: str | None = None
+    corridor_bbox: list[float]
 
 
 class SimulateIngestResponse(BaseModel):
@@ -209,6 +225,7 @@ class ChangeDeltaResponse(BaseModel):
 
     change_type: Literal["NEW_LANDSLIDE", "FLOOD_EXPANSION", "CHANNEL_BLOCKAGE"]
     pixel_count: int
+    area_m2: float = 0.0
     area_ratio: float
     bbox_xywh: list[int]
 
@@ -224,6 +241,10 @@ class ChangePairResponse(BaseModel):
     inliers: int
     before_img_url: str
     after_img_url: str
+    before_raw_img_url: str | None = None
+    after_raw_img_url: str | None = None
+    warped_before_overlay_url: str | None = None
+    warped_before_raw_url: str | None = None
     deltas: list[ChangeDeltaResponse]
 
 
@@ -251,6 +272,7 @@ class PolygonReviewRequest(BaseModel):
     ] | None = None
     operator_note: str | None = Field(default=None, max_length=500)
     is_hard_negative: bool | None = None
+    related_poly_ids: list[str] = Field(default_factory=list)
 
 
 class PolygonReviewResponse(BaseModel):

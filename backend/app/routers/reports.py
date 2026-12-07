@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 
+from backend.app.dependencies import get_repo
 from backend.app.schemas import ApiProblemError
 from backend.app.services.pdf_report import generate_mission_sitrep_pdf
-from edge.adapters.sqlite_repo import SqliteRepository
+from edge.ports.storage_port import MissionRepository
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
 
 
-def _get_repo(request: Request) -> SqliteRepository:
-    return request.app.state.repo
-
-
 @router.get("/missions/{mission_id}/report.pdf")
-def get_mission_sitrep_pdf(request: Request, mission_id: str) -> Response:
-    repo = _get_repo(request)
+def get_mission_sitrep_pdf(
+    mission_id: str,
+    repo: MissionRepository = Depends(get_repo),
+) -> Response:
     mission = repo.get_mission(mission_id)
     if mission is None:
         raise ApiProblemError(
@@ -29,7 +28,8 @@ def get_mission_sitrep_pdf(request: Request, mission_id: str) -> Response:
         )
 
     polygons = repo.list_polygons_by_mission(mission_id)
-    pdf_bytes = generate_mission_sitrep_pdf(mission, polygons)
+    keyframes = repo.list_keyframes_by_mission(mission_id)
+    pdf_bytes = generate_mission_sitrep_pdf(mission, polygons, keyframes=keyframes)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

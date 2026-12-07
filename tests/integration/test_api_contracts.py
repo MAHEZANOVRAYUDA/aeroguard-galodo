@@ -144,3 +144,94 @@ def test_simulate_ingest_endpoint_runs_demo_mission_end_to_end(tmp_path: Path) -
     geo_resp = client.get(f"/api/v1/missions/{body['mission_id']}/geojson")
     assert geo_resp.status_code == 200
     assert len(geo_resp.json()["features"]) >= 1
+
+
+def test_gis_endpoints_and_real_multitemporal_change_detection_deltas(tmp_path: Path) -> None:
+    client, _ = _build_test_client(tmp_path, seed_mission=False)
+
+    # 1. Verify offline GIS roads & basemap-info endpoints + CSP header
+    info_resp = client.get("/api/v1/gis/basemap-info")
+    assert info_resp.status_code == 200
+    assert "content-security-policy" in info_resp.headers
+    assert info_resp.json()["roads_available"] is True
+
+    roads_resp = client.get("/api/v1/gis/roads")
+    assert roads_resp.status_code == 200
+    assert roads_resp.json()["type"] == "FeatureCollection"
+    assert len(roads_resp.json()["features"]) >= 2
+
+    # 2. Simulate baseline (t0) then galodo_event (t1) and verify REAL deltas are detected (not np.zeros!)
+    base_resp = client.post(
+        "/api/v1/missions/simulate-ingest",
+        json={"location_name": "Koridor Lembah Anai Baseline", "duration_sec": 3, "scenario": "baseline"},
+    )
+    assert base_resp.status_code == 201
+    base_id = base_resp.json()["mission_id"]
+
+    event_resp = client.post(
+        "/api/v1/missions/simulate-ingest",
+        json={"location_name": "Koridor Lembah Anai Pasca Galodo", "duration_sec": 3, "scenario": "galodo_event"},
+    )
+    assert event_resp.status_code == 201
+    event_id = event_resp.json()["mission_id"]
+
+    changes_resp = client.get(
+        f"/api/v1/missions/{event_id}/changes?baseline_mission_id={base_id}"
+    )
+    assert changes_resp.status_code == 200
+    changes = changes_resp.json()
+    assert changes["total_pairs"] >= 1
+    assert changes["aligned_pairs"] >= 1
+    total_deltas = sum(len(p["deltas"]) for p in changes["pairs"])
+    assert total_deltas >= 1, "Expected real semantic deltas between baseline and galodo_event masks!"
+    first_pair = changes["pairs"][0]
+    assert first_pair["deltas"][0]["area_m2"] > 0.0
+    assert first_pair["warped_before_overlay_url"] is not None
+
+    warped_resp = client.get(first_pair["warped_before_overlay_url"])
+    assert warped_resp.status_code == 200
+    assert warped_resp.headers["content-type"] == "image/jpeg"
+    assert len(warped_resp.content) > 500
+
+
+def test_security_headers_upload_video_and_delete_mission(tmp_path: Path) -> None:
+    client, _ = _build_test_client(tmp_path, seed_mission=False)
+
+    # Referrer-Policy must not block tile servers with strict 'no-referrer'
+    health_resp = client.get("/api/v1/system/health")
+    assert health_resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+
+    # Generate valid sample mp4 + srt outside watch_dir, then upload via /missions/upload
+    src_dir = tmp_path / "external_sd"
+    video_path, srt_path = generate_synthetic_lembah_anai_mission(
+        output_dir=src_dir,
+        stem="dji_real_flight_001",
+        duration_sec=2,
+        fps=5,
+        width=640,
+        height=360,
+    )
+
+    with video_path.open("rb") as vf, srt_path.open("rb") as sf:
+        up_resp = client.post(
+            "/api/v1/missions/upload",
+            data={"location_name": "Silaiang Bawah, Sumatera Barat"},
+            files={
+                "video": ("dji_real_flight_001.mp4", vf, "video/mp4"),
+                "srt": ("dji_real_flight_001.srt", sf, "text/plain"),
+            },
+        )
+    assert up_resp.status_code == 201
+    up_body = up_resp.json()
+    mission_id = up_body["mission_id"]
+    assert up_body["status"] == "COMPLETED"
+
+    # Verify video streaming endpoint works
+    vid_resp = client.get(f"/api/v1/missions/{mission_id}/video")
+    assert vid_resp.status_code == 200
+    assert vid_resp.headers["content-type"] == "video/mp4"
+
+    # Verify delete mission cleans up SQLite and returns 404 thereafter
+    del_resp = client.delete(f"/api/v1/missions/{mission_id}")
+    assert del_resp.status_code == 200
+    assert client.get(f"/api/v1/missions/{mission_id}/geojson").status_code == 404
