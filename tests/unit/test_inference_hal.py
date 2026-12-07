@@ -125,6 +125,21 @@ class TestOnnxInferenceEngine:
         assert out.inference_ms > 0.0
         assert engine.health()["status"] == "ONLINE"
 
+    def test_onnx_engine_enforces_confidence_threshold_masking(self, tmp_path: Path) -> None:
+        from dataclasses import replace
+
+        onnx_path = _create_tiny_test_onnx_model(tmp_path / "tiny_thresh.onnx")
+        base_manifest = load_model_manifest(Path("models/model_manifest.json"))
+        strict_manifest = replace(base_manifest, confidence_threshold=0.99)
+
+        engine = OnnxInferenceEngine(model_path=onnx_path, manifest=strict_manifest)
+        engine.load()
+
+        rgb = _make_sample_rgb_frame(128, 128)
+        out = engine.predict(rgb)
+        # With an unrealistically strict 0.99 threshold, low-certainty pixels must become background (0)
+        assert int(out.class_mask.max()) == 0
+
 
 class TestHailoAdapterAndFactory:
     def test_hailo_engine_degrades_gracefully_on_windows_without_hailo_platform(

@@ -8,6 +8,8 @@ from typing import Any, Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
 
 class EdgeSettings(BaseSettings):
     """Runtime settings for both Laptop Lab (ONNX) and Raspberry Pi 5 (Hailo)."""
@@ -66,7 +68,24 @@ class EdgeSettings(BaseSettings):
         raise ValueError("REMOTE_SYNC_URL must be a string or empty.")
 
     @model_validator(mode="after")
-    def _validate_backend_model_compatibility(self) -> EdgeSettings:
+    def _validate_and_anchor_paths(self) -> EdgeSettings:
+        # Resolve relative paths against repository root so invocation from any CWD is safe
+        path_fields = (
+            "model_path",
+            "model_manifest_path",
+            "camera_intrinsics_path",
+            "demnas_raster_path",
+            "osm_roads_path",
+            "offline_tiles_path",
+            "watch_dir",
+            "storage_dir",
+            "sqlite_db_path",
+        )
+        for field_name in path_fields:
+            val: Path = getattr(self, field_name)
+            if not val.is_absolute():
+                object.__setattr__(self, field_name, (PROJECT_ROOT / val).resolve())
+
         suffix = self.model_path.suffix.lower()
         if self.inference_backend == "hailo" and suffix != ".hef":
             raise ValueError(

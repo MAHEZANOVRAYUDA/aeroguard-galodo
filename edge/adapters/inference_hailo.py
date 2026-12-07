@@ -46,6 +46,8 @@ class HailoInferenceEngine(BaseInferenceEngine):
         self._backend_name: str = "hailo-8l"
         self._vdevice: Any = None
         self._network_group: Any = None
+        self._network_group_ctx: Any = None
+        self._infer_pipeline: Any = None
         self._input_vstream_info: Any = None
         self._output_vstream_info: Any = None
 
@@ -86,10 +88,51 @@ class HailoInferenceEngine(BaseInferenceEngine):
             self._network_group = self._vdevice.configure(hef, configure_params)[0]
             self._input_vstream_info = hef.get_input_vstream_infos()[0]
             self._output_vstream_info = hef.get_output_vstream_infos()[0]
+
+            # Detect actual Hailo chip architecture (hailo-8 vs hailo-8l) if exposed by SDK
+            arch_name = str(getattr(hef, "get_architecture", lambda: "")() or "").lower()
+            if "hailo8l" in arch_name:
+                self._backend_name = "hailo-8l"
+            elif "hailo8" in arch_name:
+                self._backend_name = "hailo-8"
+
+            # Keep network group & InferVStreams persistently activated to avoid per-frame PCIe overhead
+            in_params = _hailo_platform.InputVStreamParams.make_from_network_group(
+                self._network_group, quantized=True, format_type=_hailo_platform.FormatType.UINT8
+            )
+            out_params = _hailo_platform.OutputVStreamParams.make_from_network_group(
+                self._network_group, quantized=False, format_type=_hailo_platform.FormatType.FLOAT32
+            )
+            self._network_group_ctx = self._network_group.activate()
+            self._network_group_ctx.__enter__()
+            self._infer_pipeline = _hailo_platform.InferVStreams(
+                self._network_group, in_params, out_params
+            )
+            self._infer_pipeline.__enter__()
+
             self._degraded_reason = None
             self._fallback_engine = None
         except Exception as exc:
+            self.close()
             self._activate_fallback(f"Hailo NPU init failed ({exc}); using CPU/Mock fallback.")
+
+    def close(self) -> None:
+        """Release persistent Hailo InferVStreams and network group activation cleanly."""
+        if self._infer_pipeline is not None:
+            try:
+                self._infer_pipeline.__exit__(None, None, None)
+            except Exception:
+                pass
+            self._infer_pipeline = None
+        if self._network_group_ctx is not None:
+            try:
+                self._network_group_ctx.__exit__(None, None, None)
+            except Exception:
+                pass
+            self._network_group_ctx = None
+
+    def __del__(self) -> None:
+        self.close()
 
     def predict(self, rgb_frame: np.ndarray) -> SegmentationOutput:
         if self._fallback_engine is None and self._network_group is None:
@@ -107,19 +150,8 @@ class HailoInferenceEngine(BaseInferenceEngine):
         )
         input_data = {self._input_vstream_info.name: np.expand_dims(resized, axis=0)}
 
-        in_params = _hailo_platform.InputVStreamParams.make_from_network_group(
-            self._network_group, quantized=True, format_type=_hailo_platform.FormatType.UINT8
-        )
-        out_params = _hailo_platform.OutputVStreamParams.make_from_network_group(
-            self._network_group, quantized=False, format_type=_hailo_platform.FormatType.FLOAT32
-        )
-
         t0 = time.perf_counter()
-        with self._network_group.activate():
-            with _hailo_platform.InferVStreams(
-                self._network_group, in_params, out_params
-            ) as pipeline:
-                raw_outputs = pipeline.infer(input_data)
+        raw_outputs = self._infer_pipeline.infer(input_data)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         logits = np.asarray(raw_outputs[self._output_vstream_info.name], dtype=np.float32)
@@ -130,6 +162,13 @@ class HailoInferenceEngine(BaseInferenceEngine):
         probs = softmax_temperature_calibrated(logits, temperature=self._manifest.temperature)
         class_small = np.argmax(probs[0], axis=0).astype(np.uint8)
         conf_small = np.max(probs[0], axis=0).astype(np.float32)
+
+        if self._manifest.confidence_threshold > 0.0:
+            class_small = np.where(
+                conf_small >= self._manifest.confidence_threshold,
+                class_small,
+                0,
+            ).astype(np.uint8)
 
         class_mask = cv2.resize(class_small, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
         confidence_map = cv2.resize(conf_small, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)

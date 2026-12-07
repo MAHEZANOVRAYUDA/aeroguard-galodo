@@ -121,13 +121,15 @@ class CvPreprocessor:
         self._clip_limit = clip_limit
         self._tile_grid_size = tile_grid_size
         self._clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=tile_grid_size)
-        self._remap_cache: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+        self._remap_cache: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
     @property
     def enable_clahe(self) -> bool:
         return self._enable_clahe
 
-    def _get_remap_tables(self, width: int, height: int) -> tuple[np.ndarray, np.ndarray]:
+    def _get_remap_tables(
+        self, width: int, height: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         key = (width, height)
         cached = self._remap_cache.get(key)
         if cached is not None:
@@ -150,15 +152,25 @@ class CvPreprocessor:
             (width, height),
             cv2.CV_16SC2,
         )
-        self._remap_cache[key] = (map1, map2)
-        return map1, map2
+        self._remap_cache[key] = (map1, map2, new_k.astype(np.float64))
+        return self._remap_cache[key]
+
+    def get_effective_camera_matrix(self, width: int, height: int) -> np.ndarray:
+        """Return the exact post-undistort camera intrinsic matrix (new_k) for georeferencing."""
+        if self._intrinsics is None:
+            return np.array(
+                [[float(width) * 0.74, 0.0, width / 2.0], [0.0, float(width) * 0.74, height / 2.0], [0.0, 0.0, 1.0]],
+                dtype=np.float64,
+            )
+        _, _, new_k = self._get_remap_tables(width, height)
+        return new_k.copy()
 
     def undistort(self, bgr_frame: np.ndarray) -> np.ndarray:
         """Apply pinhole lens undistortion using cached remap tables."""
         if self._intrinsics is None:
             return bgr_frame
         height, width = bgr_frame.shape[:2]
-        map1, map2 = self._get_remap_tables(width, height)
+        map1, map2, _ = self._get_remap_tables(width, height)
         return cv2.remap(bgr_frame, map1, map2, interpolation=cv2.INTER_LINEAR)
 
     def preprocess(self, bgr_frame: np.ndarray) -> np.ndarray:

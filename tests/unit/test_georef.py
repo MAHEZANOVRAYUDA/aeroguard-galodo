@@ -191,6 +191,117 @@ class TestDemnasAndAglResolution:
         assert alt_agl2 == pytest.approx(71.2)
         assert source2 == "srt_rel_alt"
 
+    def test_sanity_guard_falls_back_to_rel_alt_when_dem_datum_mismatch_causes_tiny_agl(
+        self, tmp_path: Path
+    ) -> None:
+        # Simulate datum mismatch where abs_alt=412.5 and DEM=407.2 -> raw AGL=5.3m vs rel_alt=70.0m
+        tif_path = _write_test_demnas_geotiff(tmp_path / "sumbar_demnas_high.tif", elevation_m=407.2)
+        dem = DemnasRasterAdapter(tif_path)
+
+        alt_agl, source = resolve_agl_altitude(
+            abs_alt=412.5,
+            rel_alt=70.0,
+            lat=LEMBAH_ANAI_LAT,
+            lon=LEMBAH_ANAI_LON,
+            dem_port=dem,
+        )
+        assert alt_agl == pytest.approx(70.0)
+        assert source == "srt_rel_alt_sanity_fallback"
+
+    def test_deduplicated_area_prevents_double_counting_overlapping_polygons(self) -> None:
+        from edge.domain.georef import compute_deduplicated_area_m2
+
+        # Two identical 4x4m rings -> union area must be ~16 m², NOT 32 m²
+        gsd = 70.0 / 1420.0
+        half = (4.0 / gsd) / 2.0
+        ring = project_pixel_ring_to_wgs84(
+            pixel_ring=[
+                (960.0 - half, 540.0 - half),
+                (960.0 + half, 540.0 - half),
+                (960.0 + half, 540.0 + half),
+                (960.0 - half, 540.0 + half),
+            ],
+            center_lat=LEMBAH_ANAI_LAT,
+            center_lon=LEMBAH_ANAI_LON,
+            alt_agl=70.0,
+            heading_deg=0.0,
+            camera_matrix=NOMINAL_K,
+        ).ring_wgs84
+
+        dedup_area = compute_deduplicated_area_m2([ring, ring, ring])
+        assert dedup_area == pytest.approx(16.0, rel=0.02)
+
+    def test_consolidate_hazard_polygons_merges_overlapping_same_class_and_status(self) -> None:
+        from edge.domain.entities import HazardPolygon
+        from edge.domain.georef import consolidate_hazard_polygons
+
+        gsd = 70.0 / 1420.0
+        half = (4.0 / gsd) / 2.0
+        ring1 = project_pixel_ring_to_wgs84(
+            pixel_ring=[
+                (960.0 - half, 540.0 - half),
+                (960.0 + half, 540.0 - half),
+                (960.0 + half, 540.0 + half),
+                (960.0 - half, 540.0 + half),
+            ],
+            center_lat=LEMBAH_ANAI_LAT,
+            center_lon=LEMBAH_ANAI_LON,
+            alt_agl=70.0,
+            heading_deg=0.0,
+            camera_matrix=NOMINAL_K,
+        )
+        ring2 = project_pixel_ring_to_wgs84(
+            pixel_ring=[
+                (970.0 - half, 540.0 - half),
+                (970.0 + half, 540.0 - half),
+                (970.0 + half, 540.0 + half),
+                (970.0 - half, 540.0 + half),
+            ],
+            center_lat=LEMBAH_ANAI_LAT,
+            center_lon=LEMBAH_ANAI_LON,
+            alt_agl=70.0,
+            heading_deg=0.0,
+            camera_matrix=NOMINAL_K,
+        )
+
+        p1 = HazardPolygon(
+            poly_id="POLY-1",
+            mission_id="MSN-1",
+            frame_id="FRM-1",
+            hazard_class="flood_galodo",
+            confidence_cal=0.80,
+            area_m2=round(ring1.area_m2, 2),
+            centroid_lat=ring1.centroid_lat,
+            centroid_lon=ring1.centroid_lon,
+            geojson_text=json.dumps({"type": "Polygon", "coordinates": [ring1.ring_wgs84]}),
+            intersects_road=True,
+            road_name="Jalan Raya Lembah Anai",
+            review_status="pending",
+        )
+        p2 = HazardPolygon(
+            poly_id="POLY-2",
+            mission_id="MSN-1",
+            frame_id="FRM-2",
+            hazard_class="flood_galodo",
+            confidence_cal=0.90,
+            area_m2=round(ring2.area_m2, 2),
+            centroid_lat=ring2.centroid_lat,
+            centroid_lon=ring2.centroid_lon,
+            geojson_text=json.dumps({"type": "Polygon", "coordinates": [ring2.ring_wgs84]}),
+            intersects_road=False,
+            road_name=None,
+            review_status="pending",
+        )
+
+        zones = consolidate_hazard_polygons([p1, p2])
+        assert len(zones) == 1
+        z = zones[0]
+        assert z.source_count == 2
+        assert set(z.member_poly_ids) == {"POLY-1", "POLY-2"}
+        assert z.intersects_road is True
+        assert z.road_name == "Jalan Raya Lembah Anai"
+        assert 15.5 < z.area_m2 < 20.0
+
 
 class TestOsmRoadIntersectionAndGeoJson:
     def test_mask_to_polygons_flags_intersecting_osm_road_and_builds_valid_geojson(

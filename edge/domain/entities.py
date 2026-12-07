@@ -87,6 +87,7 @@ class Keyframe:
     raw_img_path: str
     overlay_img_path: str
     inference_ms: float
+    mask_img_path: str | None = None
 
 
 @dataclass(frozen=True)

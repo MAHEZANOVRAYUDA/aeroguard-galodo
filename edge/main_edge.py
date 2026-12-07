@@ -9,6 +9,7 @@ import argparse
 import json
 import sys
 import time
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,6 +48,7 @@ from edge.domain.entities import (
 from edge.domain.georef import (
     ProjectedHazardPolygon,
     build_feature_collection,
+    compute_deduplicated_area_m2,
     mask_to_hazard_polygons,
     resolve_agl_altitude,
 )
@@ -177,24 +179,31 @@ class EdgePipeline:
         mission_dir = self._settings.storage_dir / "missions" / mission_id
         raw_dir = mission_dir / "raw"
         overlay_dir = mission_dir / "overlay"
+        masks_dir = mission_dir / "masks"
         raw_dir.mkdir(parents=True, exist_ok=True)
         overlay_dir.mkdir(parents=True, exist_ok=True)
+        masks_dir.mkdir(parents=True, exist_ok=True)
 
         duration_sec, resolution = _probe_video_metadata(pair.video_path)
+        telemetry_points = parse_srt_file(pair.srt_path)
+        recorded_at = (
+            telemetry_points[0].recorded_at
+            if telemetry_points and telemetry_points[0].recorded_at
+            else now_iso
+        )
 
         mission = Mission(
             mission_id=mission_id,
             name=pair.video_path.stem.replace("_", " ").title(),
             location_name=location_name,
             flight_mode="nadir",
-            recorded_at=now_iso,
+            recorded_at=recorded_at,
             ingested_at=now_iso,
             status="PROCESSING",
         )
         self._repo.create_mission(mission)
 
         try:
-            telemetry_points = parse_srt_file(pair.srt_path)
             keyframes = extract_keyframes_from_video(
                 video_path=pair.video_path,
                 telemetry_points=telemetry_points,
@@ -204,8 +213,8 @@ class EdgePipeline:
             )
 
             all_projected: list[ProjectedHazardPolygon] = []
-            total_flood_m2 = 0.0
-            total_landslide_m2 = 0.0
+            flood_rings: list[list[list[float]]] = []
+            landslide_rings: list[list[list[float]]] = []
             blocked_road_names: set[str] = set()
             last_backend = self._settings.inference_backend
 
@@ -224,9 +233,11 @@ class EdgePipeline:
 
                 raw_path = raw_dir / f"frm_{idx:04d}.jpg"
                 overlay_path = overlay_dir / f"frm_{idx:04d}.jpg"
+                mask_path = masks_dir / f"frm_{idx:04d}.png"
                 cv2.imwrite(str(raw_path), kf.raw_bgr_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
                 overlay_img = render_segmentation_overlay(kf.raw_bgr_frame, seg.class_mask)
                 cv2.imwrite(str(overlay_path), overlay_img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                cv2.imwrite(str(mask_path), seg.class_mask.astype(np.uint8))
 
                 self._repo.save_keyframe(
                     Keyframe(
@@ -241,18 +252,13 @@ class EdgePipeline:
                         blur_score=kf.blur_score,
                         raw_img_path=str(raw_path),
                         overlay_img_path=str(overlay_path),
+                        mask_img_path=str(mask_path),
                         inference_ms=seg.inference_ms,
                     )
                 )
 
                 h, w = kf.rgb_frame.shape[:2]
-                if self._intrinsics is not None:
-                    cam_k = self._intrinsics.scaled_camera_matrix(w, h)
-                else:
-                    cam_k = np.array(
-                        [[float(w) * 0.74, 0.0, w / 2.0], [0.0, float(w) * 0.74, h / 2.0], [0.0, 0.0, 1.0]],
-                        dtype=np.float64,
-                    )
+                cam_k = self._preprocessor.get_effective_camera_matrix(w, h)
 
                 projected = mask_to_hazard_polygons(
                     class_mask=seg.class_mask,
@@ -269,9 +275,9 @@ class EdgePipeline:
                 for poly in projected:
                     all_projected.append(poly)
                     if poly.hazard_class == "flood_galodo":
-                        total_flood_m2 += poly.area_m2
+                        flood_rings.append(poly.ring_wgs84)
                     elif poly.hazard_class == "landslide_scar":
-                        total_landslide_m2 += poly.area_m2
+                        landslide_rings.append(poly.ring_wgs84)
                     if poly.intersects_road:
                         blocked_road_names.add(poly.road_name or poly.poly_id)
 
@@ -291,6 +297,9 @@ class EdgePipeline:
                             review_status="pending",
                         )
                     )
+
+            total_flood_m2 = compute_deduplicated_area_m2(flood_rings)
+            total_landslide_m2 = compute_deduplicated_area_m2(landslide_rings)
 
             # Record media file for SHA-256 idempotency
             self._repo.record_media_file(
@@ -368,13 +377,41 @@ class EdgePipeline:
                 processed_ids.append(mission_id)
         return processed_ids
 
+    def flush_sync_queue_once(self, *, timeout_sec: float = 5.0) -> dict[str, int]:
+        """Attempt to deliver pending offline SQLite queue items to REMOTE_SYNC_URL if configured."""
+        target_url = self._settings.remote_sync_url
+        if not target_url:
+            return {"sent": 0, "failed": 0}
+
+        def _post_item(item: object) -> bool:
+            payload_json = getattr(item, "payload_json", "{}")
+            topic = getattr(item, "topic", "mission.completed")
+            body = json.dumps(
+                {"topic": topic, "payload": json.loads(payload_json)}
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                target_url,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                return 200 <= int(resp.status) < 300
+
+        return self._repo.flush_pending(_post_item, limit=25, include_failed=True)
+
     def run_forever(self) -> None:
-        """Process existing files and continuously watch WATCH_DIR for incoming flights."""
+        """Process existing files, watch WATCH_DIR, and periodically flush Store-and-Forward queue."""
         self.scan_and_process_once()
         watcher = IngestWatcher(self._settings.watch_dir, self.process_media_pair)
         watcher.start()
+        last_flush = 0.0
         try:
             while True:
+                now = time.monotonic()
+                if self._settings.remote_sync_url and (now - last_flush) >= 30.0:
+                    self.flush_sync_queue_once()
+                    last_flush = now
                 time.sleep(1.0)
         except KeyboardInterrupt:
             pass

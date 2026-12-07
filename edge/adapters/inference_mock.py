@@ -35,7 +35,7 @@ class MockInferenceEngine(BaseInferenceEngine):
         b = rgb_frame[:, :, 2].astype(np.int16)
 
         # Muddy orange-brown flood_galodo signature
-        flood_mask = (r > 120) & (g > 70) & (g < 130) & (b < 80) & ((r - g) > 25)
+        flood_mask = (r > 120) & (g > 70) & (g < 165) & (b < 80) & ((r - g) > 25)
         class_mask[flood_mask] = int(HazardClass.FLOOD_GALODO)
         confidence_map[flood_mask] = 0.87
 

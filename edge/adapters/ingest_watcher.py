@@ -64,6 +64,32 @@ def discover_media_pairs(watch_dir: Path | str) -> list[MediaPair]:
     return pairs
 
 
+def _wait_for_file_stable(
+    path: Path,
+    *,
+    poll_interval_sec: float = 0.25,
+    stable_checks: int = 2,
+    timeout_sec: float = 30.0,
+) -> bool:
+    """Wait until a copied media file stops growing so large USB microSD copies are never hashed half-written."""
+    deadline = time.monotonic() + timeout_sec
+    prev_size = -1
+    unchanged = 0
+    while time.monotonic() < deadline:
+        if not path.exists():
+            return False
+        cur_size = path.stat().st_size
+        if cur_size > 0 and cur_size == prev_size:
+            unchanged += 1
+            if unchanged >= stable_checks:
+                return True
+        else:
+            unchanged = 0
+            prev_size = cur_size
+        time.sleep(poll_interval_sec)
+    return path.exists() and path.stat().st_size > 0
+
+
 class _PairEventHandler(FileSystemEventHandler):
     def __init__(self, watch_dir: Path, on_pair: Callable[[MediaPair], None]) -> None:
         self._watch_dir = watch_dir
@@ -72,6 +98,9 @@ class _PairEventHandler(FileSystemEventHandler):
     def _handle_path(self, raw_path: str) -> None:
         path = Path(raw_path)
         if not path.exists() or not path.is_file():
+            return
+        # Ignore temporary partial copies created during atomic USB microSD ingest
+        if path.suffix.lower() in {".part", ".tmp"}:
             return
         ext = path.suffix.lower()
         if ext in VIDEO_EXTENSIONS:
@@ -95,8 +124,9 @@ class _PairEventHandler(FileSystemEventHandler):
         if video_path is None or srt_path is None:
             return
 
-        # Brief settle delay so USB microSD copy finishes flushing before hashing
-        time.sleep(0.2)
+        if not _wait_for_file_stable(video_path) or not _wait_for_file_stable(srt_path):
+            return
+
         pair = MediaPair(
             video_path=video_path,
             srt_path=srt_path,

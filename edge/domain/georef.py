@@ -13,8 +13,9 @@ import cv2
 import numpy as np
 from pyproj import Transformer
 from shapely.geometry import Polygon as ShapelyPolygon
+from shapely.ops import unary_union
 
-from edge.domain.entities import HAZARD_CLASS_NAMES, HazardClass
+from edge.domain.entities import HAZARD_CLASS_NAMES, HazardClass, HazardPolygon
 from edge.ports.spatial_port import DemElevationPort, RoadNetworkPort
 
 # Official metric projection for West Sumatra: WGS84 / UTM Zone 47S
@@ -73,18 +74,195 @@ def resolve_agl_altitude(
     dem_port: DemElevationPort | None = None,
     default_agl_m: float = 70.0,
 ) -> tuple[float, str]:
-    """Resolve Height Above Ground Level (H_AGL) prioritizing DEMNAS BIG over SRT rel_alt."""
+    """Resolve Height Above Ground Level (H_AGL) prioritizing DEMNAS BIG with sanity guard.
+
+    Protects against WGS84 ellipsoidal vs EGM2008 geoid datum mismatch or uncalibrated
+    barometric abs_alt by cross-checking DEMNAS AGL against DJI SRT rel_alt.
+    """
     if abs_alt is not None and dem_port is not None:
         dem_elev = dem_port.get_elevation_m(lat, lon)
         if dem_elev is not None:
             agl = float(abs_alt) - float(dem_elev)
             if agl > 0.5:
+                if rel_alt is not None and rel_alt > 5.0:
+                    ratio = agl / float(rel_alt)
+                    if ratio < 0.35 or ratio > 2.5:
+                        return float(rel_alt), "srt_rel_alt_sanity_fallback"
                 return agl, "demnas_big"
 
     if rel_alt is not None and rel_alt > 0.5:
         return float(rel_alt), "srt_rel_alt"
 
     return float(default_agl_m), "default_fallback"
+
+
+def compute_deduplicated_area_m2(
+    wgs84_rings: Sequence[Sequence[Sequence[float]]],
+) -> float:
+    """Compute spatially deduplicated union area (m²) in UTM 47S (EPSG:32747).
+
+    Prevents 5x-10x area double-counting across overlapping consecutive drone keyframes.
+    """
+    utm_polys: list[ShapelyPolygon] = []
+    for ring in wgs84_rings:
+        if len(ring) < 3:
+            continue
+        utm_pts = [
+            _WGS84_TO_UTM47S.transform(float(coord[0]), float(coord[1]))
+            for coord in ring
+        ]
+        if utm_pts[0] != utm_pts[-1]:
+            utm_pts.append(utm_pts[0])
+        poly = ShapelyPolygon(utm_pts)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        if not poly.is_empty and poly.area > 0.0:
+            utm_polys.append(poly)
+
+    if not utm_polys:
+        return 0.0
+    merged = unary_union(utm_polys)
+    return round(float(merged.area), 2)
+
+
+@dataclass(frozen=True)
+class ConsolidatedHazardZone:
+    """Spatially consolidated hazard zone across overlapping drone keyframes."""
+
+    poly_id: str
+    frame_id: str
+    hazard_class: str
+    confidence_cal: float
+    area_m2: float
+    centroid_lat: float
+    centroid_lon: float
+    ring_wgs84: list[list[float]]
+    intersects_road: bool
+    road_name: str | None
+    review_status: str
+    source_count: int
+    member_poly_ids: tuple[str, ...]
+
+
+def consolidate_hazard_polygons(
+    polygons: Sequence[HazardPolygon],
+    *,
+    merge_tolerance_m: float = 0.0,
+) -> list[ConsolidatedHazardZone]:
+    """Merge overlapping same-class, same-review-status polygons into clean spatial zones.
+
+    Prevents displaying 5x-10x stacked duplicate polygons from consecutive keyframes
+    while computing exact union area in UTM 47S (EPSG:32747).
+    """
+    grouped: dict[tuple[str, str], list[tuple[HazardPolygon, ShapelyPolygon]]] = {}
+    for poly in polygons:
+        try:
+            geom_json = json.loads(poly.geojson_text)
+            coords = geom_json.get("coordinates") or []
+            ring = coords[0] if coords else []
+        except Exception:
+            continue
+        if len(ring) < 3:
+            continue
+
+        utm_pts = [_WGS84_TO_UTM47S.transform(float(c[0]), float(c[1])) for c in ring]
+        if utm_pts[0] != utm_pts[-1]:
+            utm_pts.append(utm_pts[0])
+        shp = ShapelyPolygon(utm_pts)
+        if not shp.is_valid:
+            shp = shp.buffer(0)
+        if shp.is_empty or shp.area <= 0.0:
+            continue
+
+        key = (poly.hazard_class, poly.review_status)
+        grouped.setdefault(key, []).append((poly, shp))
+
+    zones: list[ConsolidatedHazardZone] = []
+    for (_hclass, _rstatus), entries in grouped.items():
+        n = len(entries)
+        visited = [False] * n
+        test_geoms = [
+            shp.buffer(merge_tolerance_m) if merge_tolerance_m > 0.0 else shp
+            for _p, shp in entries
+        ]
+
+        for start in range(n):
+            if visited[start]:
+                continue
+            queue = [start]
+            visited[start] = True
+            comp_indices: list[int] = []
+            while queue:
+                idx = queue.pop()
+                comp_indices.append(idx)
+                g_cur = test_geoms[idx]
+                for nxt in range(n):
+                    if not visited[nxt] and g_cur.intersects(test_geoms[nxt]):
+                        visited[nxt] = True
+                        queue.append(nxt)
+
+            members = [entries[i][0] for i in comp_indices]
+            member_shps = [entries[i][1] for i in comp_indices]
+            primary = max(members, key=lambda m: (m.area_m2, m.poly_id))
+
+            merged_utm = unary_union(member_shps)
+            if not merged_utm.is_valid:
+                merged_utm = merged_utm.buffer(0)
+
+            area_m2 = round(float(merged_utm.area), 2)
+            if merged_utm.geom_type == "Polygon":
+                hull_poly = merged_utm
+            elif merged_utm.geom_type == "MultiPolygon":
+                hull_poly = max(merged_utm.geoms, key=lambda g: g.area)
+            else:
+                continue
+
+            ext_coords = list(hull_poly.exterior.coords)
+            wgs84_ring: list[list[float]] = []
+            for easting, northing in ext_coords:
+                lon, lat = _UTM47S_TO_WGS84.transform(float(easting), float(northing))
+                wgs84_ring.append([round(float(lon), 7), round(float(lat), 7)])
+            if wgs84_ring and wgs84_ring[0] != wgs84_ring[-1]:
+                wgs84_ring.append(wgs84_ring[0])
+
+            centroid_utm = merged_utm.centroid
+            c_lon, c_lat = _UTM47S_TO_WGS84.transform(float(centroid_utm.x), float(centroid_utm.y))
+
+            total_weight = sum(max(m.area_m2, 0.01) for m in members)
+            weighted_conf = sum(m.confidence_cal * max(m.area_m2, 0.01) for m in members) / total_weight
+
+            intersects_road = any(m.intersects_road for m in members)
+            road_name = primary.road_name
+            if not road_name:
+                road_name = next((m.road_name for m in members if m.road_name), None)
+
+            zones.append(
+                ConsolidatedHazardZone(
+                    poly_id=primary.poly_id,
+                    frame_id=primary.frame_id,
+                    hazard_class=primary.hazard_class,
+                    confidence_cal=round(float(weighted_conf), 4),
+                    area_m2=area_m2,
+                    centroid_lat=float(c_lat),
+                    centroid_lon=float(c_lon),
+                    ring_wgs84=wgs84_ring,
+                    intersects_road=intersects_road,
+                    road_name=road_name,
+                    review_status=primary.review_status,
+                    source_count=len(members),
+                    member_poly_ids=tuple(m.poly_id for m in members),
+                )
+            )
+
+    zones.sort(
+        key=lambda z: (
+            z.review_status == "rejected",
+            not z.intersects_road,
+            -z.area_m2,
+            z.poly_id,
+        )
+    )
+    return zones
 
 
 def _pixel_to_utm_offset(

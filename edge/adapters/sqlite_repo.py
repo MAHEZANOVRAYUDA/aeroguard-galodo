@@ -21,6 +21,7 @@ from edge.domain.entities import (
     SyncStatus,
     SystemTelemetry,
 )
+from edge.domain.georef import compute_deduplicated_area_m2
 from edge.ports.storage_port import (
     MissionRepository,
     PayloadTooLargeError,
@@ -69,6 +70,7 @@ CREATE TABLE IF NOT EXISTS keyframes (
     blur_score REAL NOT NULL,
     raw_img_path TEXT NOT NULL,
     overlay_img_path TEXT NOT NULL,
+    mask_img_path TEXT NULL,
     inference_ms REAL NOT NULL,
     FOREIGN KEY (mission_id) REFERENCES missions (mission_id) ON DELETE CASCADE
 );
@@ -123,8 +125,11 @@ CREATE TABLE IF NOT EXISTS system_telemetry (
     network_state TEXT NOT NULL CHECK (network_state IN ('offline', 'lan', 'online'))
 );
 
+CREATE INDEX IF NOT EXISTS idx_missions_ingested_at ON missions (ingested_at DESC);
 CREATE INDEX IF NOT EXISTS idx_keyframes_mission_ts ON keyframes (mission_id, timestamp_sec);
 CREATE INDEX IF NOT EXISTS idx_polygons_mission ON spatial_polygons (mission_id);
+CREATE INDEX IF NOT EXISTS idx_polygons_mission_area ON spatial_polygons (mission_id, area_m2 DESC);
+CREATE INDEX IF NOT EXISTS idx_reviews_poly_id ON operator_reviews (poly_id);
 CREATE INDEX IF NOT EXISTS idx_sync_queue_status_id ON sync_queue (status, id);
 CREATE INDEX IF NOT EXISTS idx_telemetry_recorded_at ON system_telemetry (recorded_at);
 """
@@ -151,26 +156,35 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
         return self._db_path
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+    def _connect(self, *, readonly: bool = False) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self._db_path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         try:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA synchronous=NORMAL;")
             conn.execute("PRAGMA foreign_keys=ON;")
             conn.execute("PRAGMA busy_timeout=5000;")
             yield conn
-            conn.commit()
+            if not readonly:
+                conn.commit()
         except Exception:
-            conn.rollback()
+            if not readonly:
+                conn.rollback()
             raise
         finally:
             conn.close()
 
     def initialize(self) -> None:
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
             conn.executescript(SCHEMA_SQL)
+            # Safe idempotent migration for pre-existing databases lacking mask_img_path
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(keyframes)").fetchall()
+            }
+            if "mask_img_path" not in cols:
+                conn.execute("ALTER TABLE keyframes ADD COLUMN mask_img_path TEXT NULL;")
 
     # --- Mission operations ---
 
@@ -228,7 +242,7 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
             )
 
     def get_mission(self, mission_id: str) -> Mission | None:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             row = conn.execute(
                 "SELECT * FROM missions WHERE mission_id = ?",
                 (mission_id,),
@@ -241,7 +255,7 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
         limit: int = 50,
         offset: int = 0,
     ) -> list[Mission]:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             if status is not None:
                 rows = conn.execute(
                     """
@@ -262,6 +276,17 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
                     (limit, offset),
                 ).fetchall()
         return [self._row_to_mission(row) for row in rows]
+
+    def count_missions(self, status: MissionStatus | None = None) -> int:
+        with self._connect(readonly=True) as conn:
+            if status is not None:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM missions WHERE status = ?",
+                    (status,),
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(*) AS cnt FROM missions").fetchone()
+        return int(row["cnt"]) if row is not None else 0
 
     # --- Media idempotency operations ---
 
@@ -294,6 +319,40 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
             ).fetchone()
         return row is not None
 
+    def get_media_file_by_mission(self, mission_id: str) -> MediaFile | None:
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM media_files WHERE mission_id = ? LIMIT 1",
+                (mission_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return MediaFile(
+            file_id=row["file_id"],
+            mission_id=row["mission_id"],
+            video_path=row["video_path"],
+            srt_path=row["srt_path"],
+            sha256=row["sha256"],
+            duration_sec=float(row["duration_sec"]),
+            resolution=row["resolution"],
+            processed_frames=int(row["processed_frames"]),
+        )
+
+    def delete_mission(self, mission_id: str) -> bool:
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT 1 FROM missions WHERE mission_id = ?",
+                (mission_id,),
+            ).fetchone()
+            if existing is None:
+                return False
+            conn.execute(
+                "UPDATE missions SET baseline_mission_id = NULL WHERE baseline_mission_id = ?",
+                (mission_id,),
+            )
+            conn.execute("DELETE FROM missions WHERE mission_id = ?", (mission_id,))
+        return True
+
     # --- Keyframe & spatial polygon operations ---
 
     def save_keyframe(self, keyframe: Keyframe) -> None:
@@ -303,8 +362,8 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
                 INSERT INTO keyframes (
                     frame_id, mission_id, timestamp_sec, lat, lon,
                     alt_msl, alt_agl, heading_deg, blur_score,
-                    raw_img_path, overlay_img_path, inference_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    raw_img_path, overlay_img_path, mask_img_path, inference_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     keyframe.frame_id,
@@ -318,12 +377,13 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
                     keyframe.blur_score,
                     keyframe.raw_img_path,
                     keyframe.overlay_img_path,
+                    keyframe.mask_img_path,
                     keyframe.inference_ms,
                 ),
             )
 
     def list_keyframes_by_mission(self, mission_id: str) -> list[Keyframe]:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM keyframes
@@ -332,23 +392,7 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
                 """,
                 (mission_id,),
             ).fetchall()
-        return [
-            Keyframe(
-                frame_id=row["frame_id"],
-                mission_id=row["mission_id"],
-                timestamp_sec=float(row["timestamp_sec"]),
-                lat=float(row["lat"]),
-                lon=float(row["lon"]),
-                alt_msl=float(row["alt_msl"]) if row["alt_msl"] is not None else None,
-                alt_agl=float(row["alt_agl"]),
-                heading_deg=float(row["heading_deg"]),
-                blur_score=float(row["blur_score"]),
-                raw_img_path=row["raw_img_path"],
-                overlay_img_path=row["overlay_img_path"],
-                inference_ms=float(row["inference_ms"]),
-            )
-            for row in rows
-        ]
+        return [self._row_to_keyframe(row) for row in rows]
 
     def save_polygon(self, polygon: HazardPolygon) -> None:
         with self._connect() as conn:
@@ -377,7 +421,7 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
             )
 
     def list_polygons_by_mission(self, mission_id: str) -> list[HazardPolygon]:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM spatial_polygons
@@ -386,56 +430,25 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
                 """,
                 (mission_id,),
             ).fetchall()
-        return [
-            HazardPolygon(
-                poly_id=row["poly_id"],
-                mission_id=row["mission_id"],
-                frame_id=row["frame_id"],
-                hazard_class=row["hazard_class"],
-                confidence_cal=float(row["confidence_cal"]),
-                area_m2=float(row["area_m2"]),
-                centroid_lat=float(row["centroid_lat"]),
-                centroid_lon=float(row["centroid_lon"]),
-                geojson_text=row["geojson_text"],
-                intersects_road=bool(row["intersects_road"]),
-                road_name=row["road_name"],
-                review_status=row["review_status"],
-            )
-            for row in rows
-        ]
+        return [self._row_to_polygon(row) for row in rows]
 
     def get_polygon(self, poly_id: str) -> HazardPolygon | None:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             row = conn.execute(
                 "SELECT * FROM spatial_polygons WHERE poly_id = ?",
                 (poly_id,),
             ).fetchone()
-        if row is None:
-            return None
-        return HazardPolygon(
-            poly_id=row["poly_id"],
-            mission_id=row["mission_id"],
-            frame_id=row["frame_id"],
-            hazard_class=row["hazard_class"],
-            confidence_cal=float(row["confidence_cal"]),
-            area_m2=float(row["area_m2"]),
-            centroid_lat=float(row["centroid_lat"]),
-            centroid_lon=float(row["centroid_lon"]),
-            geojson_text=row["geojson_text"],
-            intersects_road=bool(row["intersects_road"]),
-            road_name=row["road_name"],
-            review_status=row["review_status"],
-        )
+        return self._row_to_polygon(row) if row is not None else None
 
     def list_reviews_by_mission(self, mission_id: str) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT
                     r.review_id, r.poly_id, r.verdict, r.corrected_class,
                     r.operator_note, r.is_hard_negative, r.reviewed_at,
                     p.frame_id, p.hazard_class, p.area_m2, p.centroid_lat, p.centroid_lon,
-                    k.raw_img_path, k.overlay_img_path
+                    k.raw_img_path, k.overlay_img_path, k.mask_img_path
                 FROM operator_reviews r
                 JOIN spatial_polygons p ON p.poly_id = r.poly_id
                 LEFT JOIN keyframes k ON k.frame_id = p.frame_id
@@ -483,6 +496,54 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
                     """,
                     (review.verdict, review.poly_id),
                 )
+
+            # Recalculate mission aggregate KPIs excluding rejected false positives
+            m_row = conn.execute(
+                "SELECT mission_id FROM spatial_polygons WHERE poly_id = ?",
+                (review.poly_id,),
+            ).fetchone()
+            if m_row is not None:
+                self._recalculate_mission_kpis_in_tx(conn, str(m_row["mission_id"]))
+
+    def _recalculate_mission_kpis_in_tx(
+        self, conn: sqlite3.Connection, mission_id: str
+    ) -> None:
+        rows = conn.execute(
+            """
+            SELECT poly_id, hazard_class, geojson_text, intersects_road, road_name
+            FROM spatial_polygons
+            WHERE mission_id = ? AND review_status != 'rejected'
+            """,
+            (mission_id,),
+        ).fetchall()
+
+        flood_rings: list[list[list[float]]] = []
+        landslide_rings: list[list[list[float]]] = []
+        blocked_roads: set[str] = set()
+
+        for row in rows:
+            geom = json.loads(row["geojson_text"])
+            ring = geom["coordinates"][0] if geom.get("coordinates") else []
+            cls = row["hazard_class"]
+            if cls == "flood_galodo" and ring:
+                flood_rings.append(ring)
+            elif cls == "landslide_scar" and ring:
+                landslide_rings.append(ring)
+            if bool(row["intersects_road"]):
+                blocked_roads.add(row["road_name"] or row["poly_id"])
+
+        total_flood = compute_deduplicated_area_m2(flood_rings)
+        total_landslide = compute_deduplicated_area_m2(landslide_rings)
+        conn.execute(
+            """
+            UPDATE missions
+            SET total_flood_m2 = ?,
+                total_landslide_m2 = ?,
+                blocked_roads_count = ?
+            WHERE mission_id = ?
+            """,
+            (total_flood, total_landslide, len(blocked_roads), mission_id),
+        )
 
     # --- Telemetry operations ---
 
@@ -641,7 +702,7 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
         status: SyncStatus | None = None,
         limit: int = 100,
     ) -> list[SyncQueueItem]:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             if status is not None:
                 rows = conn.execute(
                     """
@@ -663,7 +724,66 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
                 ).fetchall()
         return [self._row_to_sync_item(row) for row in rows]
 
+    def count_queue_by_status(self) -> dict[str, int]:
+        counts = {"pending": 0, "failed": 0, "sent": 0}
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM sync_queue GROUP BY status"
+            ).fetchall()
+        for row in rows:
+            key = str(row["status"])
+            if key in counts:
+                counts[key] = int(row["cnt"])
+        return counts
+
+    def count_queue(self, status: SyncStatus | None = None) -> int:
+        with self._connect(readonly=True) as conn:
+            if status is not None:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM sync_queue WHERE status = ?",
+                    (status,),
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(*) AS cnt FROM sync_queue").fetchone()
+        return int(row["cnt"]) if row is not None else 0
+
     # --- Row mappers ---
+
+    @staticmethod
+    def _row_to_keyframe(row: sqlite3.Row) -> Keyframe:
+        keys = row.keys()
+        return Keyframe(
+            frame_id=row["frame_id"],
+            mission_id=row["mission_id"],
+            timestamp_sec=float(row["timestamp_sec"]),
+            lat=float(row["lat"]),
+            lon=float(row["lon"]),
+            alt_msl=float(row["alt_msl"]) if row["alt_msl"] is not None else None,
+            alt_agl=float(row["alt_agl"]),
+            heading_deg=float(row["heading_deg"]),
+            blur_score=float(row["blur_score"]),
+            raw_img_path=row["raw_img_path"],
+            overlay_img_path=row["overlay_img_path"],
+            mask_img_path=row["mask_img_path"] if "mask_img_path" in keys else None,
+            inference_ms=float(row["inference_ms"]),
+        )
+
+    @staticmethod
+    def _row_to_polygon(row: sqlite3.Row) -> HazardPolygon:
+        return HazardPolygon(
+            poly_id=row["poly_id"],
+            mission_id=row["mission_id"],
+            frame_id=row["frame_id"],
+            hazard_class=row["hazard_class"],
+            confidence_cal=float(row["confidence_cal"]),
+            area_m2=float(row["area_m2"]),
+            centroid_lat=float(row["centroid_lat"]),
+            centroid_lon=float(row["centroid_lon"]),
+            geojson_text=row["geojson_text"],
+            intersects_road=bool(row["intersects_road"]),
+            road_name=row["road_name"],
+            review_status=row["review_status"],
+        )
 
     @staticmethod
     def _row_to_mission(row: sqlite3.Row) -> Mission:

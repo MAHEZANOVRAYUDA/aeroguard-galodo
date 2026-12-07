@@ -57,12 +57,24 @@ class MissionRepository(ABC):
         """List missions ordered by most recent ingestion first."""
 
     @abstractmethod
+    def count_missions(self, status: MissionStatus | None = None) -> int:
+        """Return total number of missions matching optional status filter."""
+
+    @abstractmethod
     def record_media_file(self, media: MediaFile) -> None:
         """Persist source video/.SRT metadata with SHA-256 uniqueness."""
 
     @abstractmethod
     def exists_media_by_sha256(self, sha256: str) -> bool:
         """Return True if a media file with the given SHA-256 was already processed."""
+
+    @abstractmethod
+    def get_media_file_by_mission(self, mission_id: str) -> MediaFile | None:
+        """Fetch primary media file metadata associated with a mission."""
+
+    @abstractmethod
+    def delete_mission(self, mission_id: str) -> bool:
+        """Delete a mission and all dependent keyframes, polygons, reviews, and media records."""
 
     @abstractmethod
     def save_keyframe(self, keyframe: Keyframe) -> None:
@@ -81,8 +93,16 @@ class MissionRepository(ABC):
         """Return all projected hazard polygons for a mission."""
 
     @abstractmethod
+    def get_polygon(self, poly_id: str) -> HazardPolygon | None:
+        """Fetch a single hazard polygon by its identifier."""
+
+    @abstractmethod
+    def list_reviews_by_mission(self, mission_id: str) -> list[dict[str, Any]]:
+        """Return all operator review records joined with polygon & keyframe metadata."""
+
+    @abstractmethod
     def save_operator_review(self, review: OperatorReview) -> None:
-        """Persist a human-in-the-loop review and update polygon review_status."""
+        """Persist a human-in-the-loop review, update polygon status, and recalculate mission KPIs."""
 
     @abstractmethod
     def record_telemetry(self, telemetry: SystemTelemetry) -> int:
@@ -126,3 +146,11 @@ class SyncQueuePort(ABC):
         limit: int = 100,
     ) -> list[SyncQueueItem]:
         """List queue items optionally filtered by delivery status."""
+
+    @abstractmethod
+    def count_queue_by_status(self) -> dict[str, int]:
+        """Return aggregate counts grouped by status ('pending', 'failed', 'sent')."""
+
+    @abstractmethod
+    def count_queue(self, status: SyncStatus | None = None) -> int:
+        """Return total number of sync queue items matching optional status filter."""

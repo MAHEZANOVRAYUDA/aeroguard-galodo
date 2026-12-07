@@ -107,6 +107,14 @@ class OnnxInferenceEngine(BaseInferenceEngine):
         class_small = np.argmax(probs[0], axis=0).astype(np.uint8)
         conf_small = np.max(probs[0], axis=0).astype(np.float32)
 
+        # Enforce calibrated confidence threshold so low-certainty pixels stay background (0)
+        if self._manifest.confidence_threshold > 0.0:
+            class_small = np.where(
+                conf_small >= self._manifest.confidence_threshold,
+                class_small,
+                0,
+            ).astype(np.uint8)
+
         if class_small.shape != (orig_h, orig_w):
             class_mask = cv2.resize(
                 class_small, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST
