@@ -41,12 +41,20 @@
 - [x] **Task 11:** Notebook `03_finetune_clahe_sumbar_galodo.ipynb` siap *Run All* (*Fine-tuning* adaptasi tropis + **Ablasi CLAHE-LAB vs Tanpa CLAHE**) *(Selesai 2026-12-06: JSON tervalidasi, mengimpor langsung `apply_clahe_lab(clipLimit=2.0, tileGridSize=(8,8))` dari `edge/adapters/cv_preprocess.py` untuk 0% train-serve skew, auto-deteksi data lokal Sumbar + fallback mendung tropis, CSV & grafik jurnal)*
 - [x] **Task 12:** Helper `calibration_ece.py` + Notebook `04_ablation_ece_and_onnx_export.ipynb` (mIoU/F1, **Temperature Scaling ECE**, ekspor & verifikasi `models/galodo_seg.onnx` + `model_manifest.json`) — *Verify:* `pytest tests/unit/test_calibration_ece.py -v` *(Selesai 2026-12-06: 5/5 unit tests lulus, NB-04 JSON tervalidasi, verifikasi `np.allclose` & batas < 25 MB terpasang)*
 - [x] **Task 13:** Notebook `05_hailo_dfc_int8_compile_and_eval.ipynb` (Kompilasi Hailo DFC `.onnx` → `.hef` INT8 **PTQ vs QAT**, 1.024 citra kalibrasi, tabel ablasi jurnal) *(Selesai 2026-12-06: JSON tervalidasi, mendukung `hailo8l`/`hailo8`, kalibrasi 1.024 citra, `.alls` PTQ/QAT, dan paket bundel `aeroguard_models_bundle/`)*
-- [x] **Task 14:** Substitusi *drop-in* model `galodo_seg.onnx` + `model_manifest.json` ke `models/` di Laptop & uji regresi E2E — *Verify:* `pytest tests/ -v` *(Selesai 2026-12-06: uji regresi drop-in manifest + ONNX terkalibrasi di `test_pipeline_e2e.py` lulus; siap menerima bobot hasil Run All Colab NB-01..05)*
+- [ ] **Task 14:** Substitusi *drop-in* model `galodo_seg.onnx` + `model_manifest.json` ke `models/` di Laptop & uji regresi E2E — *Verify:* `.venv\Scripts\python.exe scripts\verify_colab_bundle.py` & `pytest tests/ -v` *(Catatan jujur audit 2026-12-07: `models/galodo_seg.onnx` saat ini masih MVP stub 274 byte; uji regresi pipeline sudah hijau, menunggu eksekusi NB-01..04 di Google Colab Pro untuk bobot terlatih nyata)*
 
 ### Checkpoint 4 — Otak AI Galodo Terlatih & Terintegrasi
 - [ ] Seluruh 5 notebook Colab sukses dijalankan; tabel ablasi CLAHE, ECE, & PTQ vs QAT tersimpan
 - [ ] Artefak `models/galodo_seg.onnx` & `models/galodo_seg.hef` (< 25 MB) ter-whitelist di Git & aktif di Laptop MVP
 - [ ] Git commit atomik checkpoint 4
+
+---
+
+## Pembaruan & Audit Kesiapan Pasca-MVP (2026-12-07)
+
+- [x] **Audit & Perbaikan Web-GIS + API:** Perbaikan 403 OSM & `Referrer-Policy`, penggantian basemap ke *Offline Topo* + *Esri World Street Map* + *Esri Satelit*, konsolidasi poligon tumpang-tindih UTM 47S (`consolidate_hazard_polygons`), tombol *Fokus Misi*, *Toggle Foto Asli vs Overlay AI*, *Lightbox*, modal *Unggah Video (.MP4 + .SRT)* & pemutar video, *Before–After* ter-warp + satuan $\text{m}^2$, serta *Sitrep PDF* Bahasa Indonesia/WIB.
+- [x] **Data Spasial Offline Lembah Anai (`gis_data/`):** Copernicus 30m DEM (`sumbar_corridor_demnas.tif`), 1.187 fitur OSM nyata (`sumbar_roads.geojson`), dan arsip vektor offline `sumbar_offline.pmtiles` (249 tile z11–15: `water`, `buildings`, `roads`). *(Catatan: raster DEMNAS BIG 8,3m resmi di portal `tanahair.indonesia.go.id` memerlukan login akun BIG manual, lalu dapat dipotong via `scripts/fetch_sumbar_gis.py --clip-demnas`).*
+- [x] **Hardening Notebook Colab & Validator Drop-In:** Perbaikan bug *nested discovery* NB-01, `drop_last` & `np.clip` NB-02/03, `weights_only=False` & `dynamo=False` NB-04, verifikasi JSON/AST 5/5 notebook, serta skrip `scripts/verify_colab_bundle.py`.
 
 ---
 
