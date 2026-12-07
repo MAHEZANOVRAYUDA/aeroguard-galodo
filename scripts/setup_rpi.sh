@@ -56,9 +56,13 @@ else
   echo "PERINGATAN: nmcli tidak ditemukan; konfigurasi Wi-Fi AP dilewati."
 fi
 
-echo "=== [5/6] Memasang aturan udev auto-ingest USB 3.0 MicroSD Card Reader ==="
+echo "=== [5/6] Memasang layanan systemd + udev auto-ingest USB 3.0 MicroSD Card Reader ==="
+chmod +x "${REPO_DIR}/scripts/sd_ingest.sh"
+sed -e "s|__REPO_DIR__|${REPO_DIR}|g" \
+  "${REPO_DIR}/scripts/systemd/aeroguard-sd-ingest@.service" >/etc/systemd/system/aeroguard-sd-ingest@.service
+
 cat <<EOF >/etc/udev/rules.d/99-aeroguard-sd.rules
-ACTION=="add", SUBSYSTEMS=="usb", KERNEL=="sd[a-z][0-9]", RUN+="/bin/sh -c 'mkdir -p /mnt/drone_sd && mount -o ro /dev/%k /mnt/drone_sd && find /mnt/drone_sd -maxdepth 4 \\( -iname \"*.mp4\" -o -iname \"*.srt\" \\) -exec cp -n {} ${REPO_DIR}/data/incoming/ \\; && umount /mnt/drone_sd'"
+ACTION=="add", SUBSYSTEM=="block", SUBSYSTEMS=="usb", KERNEL=="sd[a-z][0-9]", TAG+="systemd", ENV{SYSTEMD_WANTS}="aeroguard-sd-ingest@%k.service"
 EOF
 udevadm control --reload-rules || true
 

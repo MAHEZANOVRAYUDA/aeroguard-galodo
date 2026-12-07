@@ -1,0 +1,9 @@
+[Unit]
+Description=AEROGUARD-GALODO Atomic USB MicroSD Ingest for /dev/%I
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash __REPO_DIR__/scripts/sd_ingest.sh %I __REPO_DIR__
+StandardOutput=journal
+StandardError=journal

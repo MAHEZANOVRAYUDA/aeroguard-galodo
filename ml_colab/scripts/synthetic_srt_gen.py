@@ -11,10 +11,11 @@ import cv2
 import numpy as np
 
 # Default Lembah Anai corridor origin (West Sumatra, Indonesia)
+# Elevation aligned with demo DEMNAS at (-0.4782, 100.3419) ~ 407.2 m MSL
 DEFAULT_START_LAT = -0.478215
 DEFAULT_START_LON = 100.341892
 DEFAULT_REL_ALT_M = 70.0
-DEFAULT_GROUND_ELEV_M = 342.5
+DEFAULT_GROUND_ELEV_M = 407.2
 DEFAULT_SPEED_MPS = 10.0
 DEFAULT_HEADING_DEG = 35.0  # North-East along Batang Anai valley
 
@@ -36,9 +37,14 @@ def _offset_latlon_meters(
 
 
 def _render_synthetic_frame(
-    frame_idx: int, width: int, height: int, rng: np.random.Generator
+    frame_idx: int,
+    width: int,
+    height: int,
+    rng: np.random.Generator,
+    *,
+    scenario: str = "galodo_event",
 ) -> np.ndarray:
-    """Render a deterministic textured aerial BGR frame simulating Galodo terrain."""
+    """Render a deterministic textured aerial BGR frame simulating Lembah Anai terrain."""
     # Forest canopy base (tropical dark green with deterministic fine texture)
     frame = np.zeros((height, width, 3), dtype=np.uint8)
     frame[:, :] = (38, 86, 46)  # BGR green canopy
@@ -48,30 +54,43 @@ def _render_synthetic_frame(
 
     shift = (frame_idx * 6) % max(1, width // 2)
 
-    # Muddy Galodo flood channel (brownish orange in BGR)
-    channel_pts = np.array(
-        [
-            [int(width * 0.20) + shift // 4, 0],
-            [int(width * 0.42) + shift // 4, 0],
-            [int(width * 0.50) + shift // 4, height],
-            [int(width * 0.25) + shift // 4, height],
-        ],
-        dtype=np.int32,
-    )
-    cv2.fillPoly(frame, [channel_pts], color=(48, 92, 152))
+    if scenario == "baseline":
+        # Normal Batang Anai river channel (clear blue-teal water, no landslide yet)
+        river_pts = np.array(
+            [
+                [int(width * 0.28) + shift // 4, 0],
+                [int(width * 0.36) + shift // 4, 0],
+                [int(width * 0.42) + shift // 4, height],
+                [int(width * 0.32) + shift // 4, height],
+            ],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(frame, [river_pts], color=(165, 110, 35))
+    else:
+        # Muddy Galodo flood channel (warm ochre-brown in BGR so RGB=(205,145,35) separates cleanly from red clay)
+        channel_pts = np.array(
+            [
+                [int(width * 0.20) + shift // 4, 0],
+                [int(width * 0.42) + shift // 4, 0],
+                [int(width * 0.50) + shift // 4, height],
+                [int(width * 0.25) + shift // 4, height],
+            ],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(frame, [channel_pts], color=(35, 145, 205))
 
-    # Landslide scar polygon (reddish clay soil in BGR)
-    scar_center = (int(width * 0.72) - shift // 5, int(height * 0.45))
-    cv2.ellipse(
-        frame,
-        scar_center,
-        (width // 9, height // 6),
-        angle=18,
-        startAngle=0,
-        endAngle=360,
-        color=(44, 68, 168),
-        thickness=-1,
-    )
+        # Landslide scar polygon (reddish clay soil in BGR)
+        scar_center = (int(width * 0.72) - shift // 5, int(height * 0.45))
+        cv2.ellipse(
+            frame,
+            scar_center,
+            (width // 9, height // 6),
+            angle=18,
+            startAngle=0,
+            endAngle=360,
+            color=(44, 68, 168),
+            thickness=-1,
+        )
 
     # Asphalt corridor road intersecting flood/debris zone
     road_y = int(height * 0.62)
@@ -85,21 +104,35 @@ def _render_synthetic_frame(
         lineType=cv2.LINE_AA,
     )
 
-    # Crisp geometric roofs / calibration markers for high Laplacian sharpness
-    cv2.rectangle(
-        frame,
-        (int(width * 0.10), int(height * 0.15)),
-        (int(width * 0.18), int(height * 0.27)),
-        color=(180, 190, 200),
-        thickness=-1,
-    )
-    cv2.rectangle(
-        frame,
-        (int(width * 0.10), int(height * 0.15)),
-        (int(width * 0.18), int(height * 0.27)),
-        color=(25, 25, 25),
-        thickness=2,
-    )
+    # Crisp permanent valley landmarks (roofs, bridge piers, road markers) so multi-temporal
+    # AKAZE/ORB homography aligns baseline (t0) and post-disaster (t1) flights realistically.
+    landmark_boxes = [
+        (0.06, 0.12, 0.14, 0.24, (185, 195, 205)),
+        (0.08, 0.32, 0.15, 0.42, (165, 175, 185)),
+        (0.05, 0.72, 0.14, 0.84, (195, 185, 170)),
+        (0.18, 0.75, 0.25, 0.86, (175, 180, 190)),
+        (0.56, 0.72, 0.65, 0.83, (190, 190, 180)),
+        (0.72, 0.74, 0.80, 0.86, (175, 185, 195)),
+        (0.84, 0.12, 0.94, 0.24, (185, 190, 200)),
+        (0.86, 0.70, 0.95, 0.82, (180, 180, 190)),
+    ]
+    for x0f, y0f, x1f, y1f, col in landmark_boxes:
+        p0 = (int(width * x0f), int(height * y0f))
+        p1 = (int(width * x1f), int(height * y1f))
+        cv2.rectangle(frame, p0, p1, color=col, thickness=-1)
+        cv2.rectangle(frame, p0, p1, color=(25, 25, 25), thickness=2)
+        # Roof ridge line for crisp corner keypoints
+        mid_y = (p0[1] + p1[1]) // 2
+        cv2.line(frame, (p0[0], mid_y), (p1[0], mid_y), color=(60, 60, 65), thickness=1)
+
+    # Permanent road kilometer markers & bridge posts along road corridor
+    for k in range(1, 10):
+        px = int(width * k / 10.0)
+        py = int(road_y - (25.0 * k / 10.0))
+        cv2.circle(frame, (px, py - 14), 4, (235, 235, 235), -1)
+        cv2.circle(frame, (px, py - 14), 4, (20, 20, 20), 1)
+        cv2.circle(frame, (px, py + 14), 4, (235, 235, 235), -1)
+        cv2.circle(frame, (px, py + 14), 4, (20, 20, 20), 1)
     return frame
 
 
@@ -118,6 +151,7 @@ def generate_synthetic_lembah_anai_mission(
     speed_mps: float = DEFAULT_SPEED_MPS,
     heading_deg: float = DEFAULT_HEADING_DEG,
     seed: int = 42,
+    scenario: str = "galodo_event",
 ) -> tuple[Path, Path]:
     """Generate a deterministic paired .mp4 video and DJI-formatted .srt file."""
     out_dir = Path(output_dir)
@@ -142,7 +176,7 @@ def generate_synthetic_lembah_anai_mission(
 
     try:
         for idx in range(total_frames):
-            frame = _render_synthetic_frame(idx, width, height, rng)
+            frame = _render_synthetic_frame(idx, width, height, rng, scenario=scenario)
             writer.write(frame)
 
             t_start = idx * frame_dt

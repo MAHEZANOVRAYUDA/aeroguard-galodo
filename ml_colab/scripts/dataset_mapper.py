@@ -308,7 +308,17 @@ def export_split_manifest(
             if raw_mask is None:
                 raise FileNotFoundError(f"Could not read mask file: {sample.mask_path}")
             if raw_mask.ndim == 3:
-                raw_mask = raw_mask[:, :, 0]
+                # Safely unwrap grayscale-saved-as-RGB; fail fast on color-coded RGB masks to prevent silent corruption
+                if (
+                    np.array_equal(raw_mask[:, :, 0], raw_mask[:, :, 1])
+                    and np.array_equal(raw_mask[:, :, 0], raw_mask[:, :, 2])
+                ):
+                    raw_mask = raw_mask[:, :, 0]
+                else:
+                    raise ValueError(
+                        f"Mask '{sample.mask_path}' appears to be RGB color-coded (channels differ). "
+                        "Convert RGB palette masks to single-channel class-index PNG before remapping."
+                    )
 
             remapped = remap_mask(raw_mask, sample.source_dataset, config, strict=strict_remap)
             all_remapped_masks.append(remapped)

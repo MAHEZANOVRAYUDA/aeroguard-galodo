@@ -81,16 +81,8 @@ def run_benchmark(
 
     arr = np.asarray(latencies_ms, dtype=np.float64)
     health_info = engine.health()
-    active_backend = (
-        health_info.get("backend", backend)
-        if isinstance(health_info, dict)
-        else getattr(health_info, "backend", backend)
-    )
-    engine_status = (
-        health_info.get("status", "UNKNOWN")
-        if isinstance(health_info, dict)
-        else getattr(health_info, "status", "UNKNOWN")
-    )
+    active_backend = health_info.get("backend", backend)
+    engine_status = health_info.get("status", "UNKNOWN")
     row: dict[str, object] = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "platform": f"{platform.system()}-{platform.machine()}",
