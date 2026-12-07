@@ -8,6 +8,7 @@ from typing import Any
 import cv2
 import numpy as np
 import rasterio
+from rasterio.enums import Resampling
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 
@@ -61,7 +62,18 @@ def get_offline_demnas_hillshade(
         return Response(status_code=404)
 
     with rasterio.open(settings.demnas_raster_path) as ds:
-        elev = ds.read(1).astype(np.float32)
+        target_h = min(512, max(1, ds.height))
+        target_w = min(512, max(1, ds.width))
+        elev = ds.read(
+            1,
+            out_shape=(target_h, target_w),
+            resampling=Resampling.bilinear,
+        ).astype(np.float32)
+        if ds.nodata is not None:
+            elev[np.isclose(elev, float(ds.nodata))] = np.nan
+        elev[elev <= -9990.0] = np.nan
+        if np.any(np.isnan(elev)):
+            elev = np.where(np.isnan(elev), float(np.nanmedian(elev)), elev)
 
     # Compute shaded relief (azimuth 315°, altitude 45°)
     dy, dx = np.gradient(elev)
@@ -91,8 +103,12 @@ def get_offline_demnas_hillshade(
     b[contour_mask] = np.clip(b[contour_mask].astype(np.int16) + 30, 0, 255).astype(np.uint8)
 
     bgr = cv2.merge((b, g, r))
-    # Upscale smoothly for crisp MapLibre raster draping
-    bgr_hi = cv2.resize(bgr, (512, 512), interpolation=cv2.INTER_CUBIC)
+    # Upscale smoothly to 512x512 if source raster was smaller
+    bgr_hi = (
+        cv2.resize(bgr, (512, 512), interpolation=cv2.INTER_CUBIC)
+        if bgr.shape[:2] != (512, 512)
+        else bgr
+    )
     ok, encoded = cv2.imencode(".png", bgr_hi)
     if not ok:
         return Response(status_code=500)

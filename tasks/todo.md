@@ -53,7 +53,7 @@
 ## Pembaruan & Audit Kesiapan Pasca-MVP (2026-12-07)
 
 - [x] **Audit & Perbaikan Web-GIS + API:** Perbaikan 403 OSM & `Referrer-Policy`, penggantian basemap ke *Offline Topo* + *Esri World Street Map* + *Esri Satelit*, konsolidasi poligon tumpang-tindih UTM 47S (`consolidate_hazard_polygons`), tombol *Fokus Misi*, *Toggle Foto Asli vs Overlay AI*, *Lightbox*, modal *Unggah Video (.MP4 + .SRT)* & pemutar video, *Before–After* ter-warp + satuan $\text{m}^2$, serta *Sitrep PDF* Bahasa Indonesia/WIB.
-- [x] **Data Spasial Offline Lembah Anai (`gis_data/`):** Copernicus 30m DEM (`sumbar_corridor_demnas.tif`), 1.187 fitur OSM nyata (`sumbar_roads.geojson`), dan arsip vektor offline `sumbar_offline.pmtiles` (249 tile z11–15: `water`, `buildings`, `roads`). *(Catatan: raster DEMNAS BIG 8,3m resmi di portal `tanahair.indonesia.go.id` memerlukan login akun BIG manual, lalu dapat dipotong via `scripts/fetch_sumbar_gis.py --clip-demnas`).*
+- [x] **Data Spasial Offline Lembah Anai (`gis_data/`):** Raster **DEMNAS BIG 8,35m resmi** (`DEMNAS_0715-62_v1.0.tif` → `sumbar_corridor_demnas.tif`, 3333×3333 piksel, `EPSG:4326`, cakupan `100.25..100.50, -0.50..-0.25`), 1.187 fitur OSM nyata (`sumbar_roads.geojson`), dan arsip vektor offline `sumbar_offline.pmtiles` (249 tile z11–15: `water`, `buildings`, `roads`). Mendukung penggabungan multi-kotak via `scripts/fetch_sumbar_gis.py --clip-demnas <folder_demnas> --full-extent`.
 - [x] **Hardening Notebook Colab & Validator Drop-In:** Perbaikan bug *nested discovery* NB-01, `drop_last` & `np.clip` NB-02/03, `weights_only=False` & `dynamo=False` NB-04, verifikasi JSON/AST 5/5 notebook, serta skrip `scripts/verify_colab_bundle.py`.
 
 ---

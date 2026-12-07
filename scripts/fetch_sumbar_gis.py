@@ -32,21 +32,66 @@ OVERPASS_ENDPOINTS = (
 def clip_demnas_raster(
     src_tif: Path,
     dst_tif: Path,
-    bbox: tuple[float, float, float, float] = DEFAULT_SUMBAR_BBOX,
+    bbox: tuple[float, float, float, float] | None = DEFAULT_SUMBAR_BBOX,
 ) -> Path:
-    """Clip a downloaded BIG DEMNAS GeoTIFF to the study corridor bounding box."""
-    min_lon, min_lat, max_lon, max_lat = bbox
+    """Clip (or normalize/mosaic) downloaded BIG DEMNAS GeoTIFF(s) into a WGS84 EPSG:4326 raster.
+
+    Handles official BIG DEMNAS v1.0 quirks (missing embedded CRS tag) and clamps bbox safely
+    within source raster bounds. If `src_tif` is a directory, merges all `*.tif` tiles inside.
+    """
+    from rasterio.merge import merge as rasterio_merge
+
     dst_tif.parent.mkdir(parents=True, exist_ok=True)
 
+    if src_tif.is_dir():
+        tif_files = sorted(src_tif.glob("*.tif")) + sorted(src_tif.glob("*.tiff"))
+        if not tif_files:
+            raise FileNotFoundError(f"Tidak ditemukan file .tif di folder {src_tif}")
+        datasets = [rasterio.open(f) for f in tif_files]
+        try:
+            mosaic, out_transform = rasterio_merge(datasets)
+            profile = datasets[0].profile.copy()
+            profile.update(
+                driver="GTiff",
+                height=mosaic.shape[1],
+                width=mosaic.shape[2],
+                transform=out_transform,
+                crs=datasets[0].crs or "EPSG:4326",
+                nodata=datasets[0].nodata if datasets[0].nodata is not None else -9999.0,
+                compress="deflate",
+            )
+            with rasterio.open(dst_tif, "w", **profile) as dst:
+                dst.write(mosaic)
+        finally:
+            for ds in datasets:
+                ds.close()
+        return dst_tif
+
     with rasterio.open(src_tif) as src:
-        window = from_bounds(min_lon, min_lat, max_lon, max_lat, src.transform)
-        data = src.read(window=window)
-        out_transform = src.window_transform(window)
+        if bbox is not None:
+            min_lon = max(bbox[0], float(src.bounds.left))
+            min_lat = max(bbox[1], float(src.bounds.bottom))
+            max_lon = min(bbox[2], float(src.bounds.right))
+            max_lat = min(bbox[3], float(src.bounds.top))
+            if min_lon >= max_lon or min_lat >= max_lat:
+                raise ValueError(
+                    f"Bbox {bbox} tidak beririsan dengan cakupan raster {src.bounds}"
+                )
+            window = from_bounds(min_lon, min_lat, max_lon, max_lat, src.transform)
+            data = src.read(window=window)
+            out_transform = src.window_transform(window)
+        else:
+            data = src.read()
+            out_transform = src.transform
+
         profile = src.profile.copy()
         profile.update(
+            driver="GTiff",
             height=data.shape[1],
             width=data.shape[2],
             transform=out_transform,
+            crs=src.crs or "EPSG:4326",
+            nodata=src.nodata if src.nodata is not None else -9999.0,
             compress="deflate",
         )
         with rasterio.open(dst_tif, "w", **profile) as dst:
@@ -461,7 +506,17 @@ def main() -> None:
         action="store_true",
         help="Compile local OSM GeoJSON (+ buildings/water) into offline PMTiles archive.",
     )
-    parser.add_argument("--clip-demnas", type=Path, default=None, help="Source BIG DEMNAS .tif to clip.")
+    parser.add_argument(
+        "--clip-demnas",
+        type=Path,
+        default=None,
+        help="Source BIG DEMNAS .tif (or folder of .tif tiles) to normalize/clip.",
+    )
+    parser.add_argument(
+        "--full-extent",
+        action="store_true",
+        help="Keep full extent of source BIG DEMNAS tile(s) instead of clipping to default corridor.",
+    )
     parser.add_argument(
         "--demnas-out",
         type=Path,
@@ -494,8 +549,9 @@ def main() -> None:
         print(f"Generated demo DEMNAS: {dem}")
         print(f"Generated demo OSM:    {osm}")
     elif args.clip_demnas:
-        out = clip_demnas_raster(args.clip_demnas, args.demnas_out)
-        print(f"Clipped DEMNAS saved to: {out}")
+        clip_bbox = None if args.full_extent else DEFAULT_SUMBAR_BBOX
+        out = clip_demnas_raster(args.clip_demnas, args.demnas_out, bbox=clip_bbox)
+        print(f"Processed BIG DEMNAS saved to: {out}")
     else:
         parser.print_help()
 
