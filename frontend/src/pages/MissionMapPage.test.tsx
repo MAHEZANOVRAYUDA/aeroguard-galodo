@@ -231,4 +231,26 @@ describe("MissionMapPage — 6 UI States Matrix", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByText(/SQLite terkunci sementara/i)).toBeInTheDocument();
   });
+
+  it("7. Evidence Toggle, Lightbox, & Findings Status Filter work cleanly", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, "getSystemHealth").mockResolvedValue(MOCK_HEALTH);
+    vi.spyOn(apiClient, "listMissions").mockResolvedValue(MOCK_MISSIONS);
+    vi.spyOn(apiClient, "getMissionGeoJson").mockResolvedValue(MOCK_GEOJSON);
+    vi.spyOn(apiClient, "getMissionKeyframes").mockResolvedValue(MOCK_KEYFRAMES);
+
+    render(<MissionMapPage />);
+    expect(await screen.findByAltText(/Bukti udara overlay POLY-0001/i)).toBeInTheDocument();
+
+    // Switch to raw aerial photo
+    await user.click(screen.getByRole("button", { name: /Foto Asli/i }));
+    expect(screen.getByAltText(/Foto udara asli POLY-0001/i)).toHaveAttribute(
+      "src",
+      "/api/v1/media/MSN-20261206-001/raw/frm_0001.jpg"
+    );
+
+    // Filter to confirmed (0 items) -> displays empty filter state
+    await user.click(screen.getByRole("button", { name: /^OK \(0\)$/i }));
+    expect(screen.getByText(/Tidak ada zona temuan pada filter ini/i)).toBeInTheDocument();
+  });
 });

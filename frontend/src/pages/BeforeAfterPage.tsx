@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Layers, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Eye, Layers, SlidersHorizontal } from "lucide-react";
 import type {
   ChangePairItem,
   MissionChangesResponse,
@@ -22,28 +22,50 @@ const DELTA_LABELS: Record<string, { label: string; color: string }> = {
 
 export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageProps) {
   const [baselineId, setBaselineId] = useState<string>("");
+  const [retryNonce, setRetryNonce] = useState(0);
   const [changes, setChanges] = useState<MissionChangesResponse | null>(null);
   const [selectedPairIdx, setSelectedPairIdx] = useState(0);
   const [splitPct, setSplitPct] = useState(50);
+  const [imageLayer, setImageLayer] = useState<"overlay" | "raw">("overlay");
   const [isLoading, setIsLoading] = useState(false);
   const [errorProblem, setErrorProblem] = useState<ProblemDetail | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef(false);
+  const lastCurrentMissionRef = useRef<string | null>(null);
 
+  // Initialize baseline ONLY when currentMissionId changes or selected baseline disappears.
+  // Prevents background 15-second mission polling from wiping user's chosen baseline/pair!
   useEffect(() => {
     if (!currentMissionId) return;
-    const other = missions.find((m) => m.mission_id !== currentMissionId);
-    setBaselineId(other?.mission_id ?? currentMissionId);
+    const currentChanged = lastCurrentMissionRef.current !== currentMissionId;
+    lastCurrentMissionRef.current = currentMissionId;
+
+    setBaselineId((prev) => {
+      const stillValid = prev && missions.some((m) => m.mission_id === prev);
+      if (!currentChanged && stillValid) {
+        return prev;
+      }
+      const currentMission = missions.find((m) => m.mission_id === currentMissionId);
+      if (
+        currentMission?.baseline_mission_id &&
+        missions.some((m) => m.mission_id === currentMission.baseline_mission_id)
+      ) {
+        return currentMission.baseline_mission_id;
+      }
+      const other = missions.find((m) => m.mission_id !== currentMissionId);
+      return other?.mission_id ?? currentMissionId;
+    });
   }, [currentMissionId, missions]);
 
   useEffect(() => {
     if (!currentMissionId || !baselineId) return;
+    const controller = new AbortController();
     let cancelled = false;
     setIsLoading(true);
     setErrorProblem(null);
 
     apiClient
-      .getMissionChanges(currentMissionId, baselineId)
+      .getMissionChanges(currentMissionId, baselineId, controller.signal)
       .then((res) => {
         if (!cancelled) {
           setChanges(res);
@@ -51,19 +73,20 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
         }
       })
       .catch((err) => {
-        if (!cancelled) {
-          setErrorProblem(
-            err instanceof ApiProblemClientError
-              ? err.problem
-              : {
-                  type: "about:blank",
-                  title: "Gagal Memuat Deteksi Perubahan",
-                  status: 500,
-                  detail: "Tidak dapat membandingkan pasangan misi multi-temporal.",
-                  instance: `/api/v1/missions/${currentMissionId}/changes`,
-                }
-          );
+        if (cancelled || (err instanceof DOMException && err.name === "AbortError")) {
+          return;
         }
+        setErrorProblem(
+          err instanceof ApiProblemClientError
+            ? err.problem
+            : {
+                type: "about:blank",
+                title: "Gagal Memuat Deteksi Perubahan",
+                status: 500,
+                detail: "Tidak dapat membandingkan pasangan misi multi-temporal.",
+                instance: `/api/v1/missions/${currentMissionId}/changes`,
+              }
+        );
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
@@ -71,8 +94,9 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [currentMissionId, baselineId]);
+  }, [currentMissionId, baselineId, retryNonce]);
 
   const updateSplitFromClientX = (clientX: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -84,58 +108,101 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
   if (!currentMissionId || missions.length === 0) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center text-sm text-slate-500 dark:text-slate-400">
-        Belum ada misi untuk dibandingkan secara multi-temporal. Jalankan simulasi atau ingest 2 misi terlebih dahulu.
+        Belum ada misi untuk dibandingkan secara multi-temporal. Jalankan simulasi atau unggah 2 misi terlebih dahulu.
       </div>
     );
   }
 
   const activePair: ChangePairItem | undefined = changes?.pairs[selectedPairIdx];
+  const beforeUrl = activePair
+    ? imageLayer === "raw"
+      ? activePair.warped_before_raw_url ?? activePair.before_raw_img_url ?? activePair.before_img_url
+      : activePair.warped_before_overlay_url ?? activePair.before_img_url
+    : "";
+  const afterUrl = activePair
+    ? imageLayer === "raw"
+      ? activePair.after_raw_img_url ?? activePair.after_img_url
+      : activePair.after_img_url
+    : "";
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 lg:p-6">
       {/* Header Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-300 bg-white p-4 dark:border-posko-border dark:bg-posko-surface">
         <div>
           <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
-            <Layers className="h-4 w-4 text-teal-600" />
+            <Layers className="h-4 w-4 text-tealaction dark:text-teal-400" />
             Deteksi Perubahan Multi-Temporal (Before–After Swipe)
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400">
-            Penyelarasan AKAZE/ORB + RANSAC Homography pada keyframe terdekat (radius ≤ 20m).
+            Citra Sebelum (t₀) diselaraskan otomatis ke sudut kamera Sesudah (t₁) dengan Homography RANSAC (radius ≤ 20m).
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <label htmlFor="baseline-select" className="font-medium text-slate-700 dark:text-slate-300">
-            Misi Baseline (t₀):
-          </label>
-          <select
-            id="baseline-select"
-            value={baselineId}
-            onChange={(e) => setBaselineId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div
+            role="group"
+            aria-label="Mode Lapisan Citra Before-After"
+            className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5 dark:border-posko-border dark:bg-posko-bg"
           >
-            {missions.map((m) => (
-              <option key={m.mission_id} value={m.mission_id}>
-                {m.mission_id} — {m.location_name.slice(0, 36)}
-              </option>
-            ))}
-          </select>
+            <button
+              type="button"
+              onClick={() => setImageLayer("overlay")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-medium transition ${
+                imageLayer === "overlay"
+                  ? "bg-tealaction text-white"
+                  : "text-slate-700 hover:text-slate-900 dark:text-slate-300"
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              Overlay AI
+            </button>
+            <button
+              type="button"
+              onClick={() => setImageLayer("raw")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-medium transition ${
+                imageLayer === "raw"
+                  ? "bg-tealaction text-white"
+                  : "text-slate-700 hover:text-slate-900 dark:text-slate-300"
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              Foto Asli
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="baseline-select" className="font-medium text-slate-700 dark:text-slate-300">
+              Misi Baseline (t₀):
+            </label>
+            <select
+              id="baseline-select"
+              value={baselineId}
+              onChange={(e) => setBaselineId(e.target.value)}
+              className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-posko-border dark:bg-posko-bg dark:text-slate-100"
+            >
+              {missions.map((m) => (
+                <option key={m.mission_id} value={m.mission_id}>
+                  {m.name} ({m.mission_id.slice(-6)}) — {m.location_name.slice(0, 30)}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
       {errorProblem && (
         <ErrorBannerRfc7807
           problem={errorProblem}
-          onRetry={() => setBaselineId((prev) => prev)}
+          onRetry={() => setRetryNonce((prev) => prev + 1)}
         />
       )}
 
       {isLoading ? (
-        <div className="h-72 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" />
+        <div className="h-72 animate-pulse rounded-xl bg-slate-200 dark:bg-posko-surface" />
       ) : activePair ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {/* Interactive Before-After Swipe Canvas (Touch + Mouse + Keyboard) */}
+          {/* Interactive Before-After Swipe Canvas */}
           <div className="flex flex-col gap-3 lg:col-span-2">
             <div
               ref={containerRef}
@@ -152,48 +219,49 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
               onPointerLeave={() => {
                 isDraggingRef.current = false;
               }}
-              className="relative aspect-video w-full select-none overflow-hidden rounded-xl border border-slate-300 bg-slate-950 touch-none dark:border-slate-700"
+              className="relative aspect-video w-full select-none overflow-hidden rounded-xl border border-slate-300 bg-posko-bg touch-none dark:border-posko-border"
               aria-label="Perbandingan citra Before-After"
             >
-              {/* After (t1) Full Background */}
               <img
-                src={activePair.after_img_url}
+                src={afterUrl}
                 alt={`Sesudah (${activePair.current_frame_id})`}
+                width={640}
+                height={360}
+                decoding="async"
                 className="pointer-events-none h-full w-full object-cover"
               />
 
-              {/* Before (t0) Clipped Overlay */}
               <div
                 className="pointer-events-none absolute inset-0 overflow-hidden"
                 style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
               >
                 <img
-                  src={activePair.before_img_url}
+                  src={beforeUrl}
                   alt={`Sebelum (${activePair.baseline_frame_id})`}
+                  width={640}
+                  height={360}
+                  decoding="async"
                   className="h-full w-full object-cover"
                 />
               </div>
 
-              {/* Divider Handle */}
               <div
                 className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow"
                 style={{ left: `${splitPct}%` }}
               >
-                <div className="absolute top-1/2 -ml-4 -mt-4 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-teal-700 text-white">
+                <div className="absolute top-1/2 -ml-4 -mt-4 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-tealaction text-white">
                   <SlidersHorizontal className="h-4 w-4" />
                 </div>
               </div>
 
-              {/* Corner Labels */}
-              <span className="absolute left-3 top-3 rounded bg-slate-950/80 px-2 py-0.5 text-[11px] font-semibold text-white">
-                SEBELUM (t₀): {activePair.baseline_frame_id}
+              <span className="absolute left-3 top-3 rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-semibold text-white">
+                SEBELUM (t₀{activePair.warped_before_overlay_url ? " · Ter-warp" : ""})
               </span>
               <span className="absolute right-3 top-3 rounded bg-teal-900/90 px-2 py-0.5 text-[11px] font-semibold text-white">
-                SESUDAH (t₁): {activePair.current_frame_id}
+                SESUDAH (t₁)
               </span>
             </div>
 
-            {/* Accessible Range Slider (Touch & Keyboard) */}
             <div className="flex items-center gap-3 px-1">
               <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Sebelum</span>
               <input
@@ -213,7 +281,7 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
           </div>
 
           {/* Right Panel: Alignment Status & Delta Findings */}
-          <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-col gap-3 rounded-xl border border-slate-300 bg-white p-4 dark:border-posko-border dark:bg-posko-surface">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                 Status Homografi
@@ -230,13 +298,13 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-slate-950">
+              <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-posko-bg">
                 <div className="text-slate-500">Jarak GPS</div>
                 <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                   {activePair.distance_m.toFixed(1)} m
                 </div>
               </div>
-              <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-slate-950">
+              <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-posko-bg">
                 <div className="text-slate-500">Detektor Fitur</div>
                 <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                   {activePair.detector_used}
@@ -250,7 +318,7 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
                 <strong>UNALIGNED</strong> dan tidak mengarang peta perubahan.
               </p>
             ) : activePair.deltas.length === 0 ? (
-              <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-950 dark:text-slate-400">
+              <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-posko-bg dark:text-slate-400">
                 Tidak terdeteksi perubahan bahaya baru yang signifikan pada pasangan keyframe ini.
               </p>
             ) : (
@@ -260,20 +328,24 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
                     label: d.change_type,
                     color: "#EA580C",
                   };
+                  const areaDisplay =
+                    d.area_m2 !== undefined && d.area_m2 > 0
+                      ? `${d.area_m2.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m²`
+                      : `${d.pixel_count.toLocaleString("id-ID")} px`;
                   return (
                     <li
                       key={`${d.change_type}-${idx}`}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5 text-xs dark:border-slate-800"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-2.5 text-xs dark:border-posko-border"
                     >
                       <span className="flex items-center gap-2 font-medium text-slate-900 dark:text-slate-100">
                         <span
-                          className="h-2.5 w-2.5 rounded-full"
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
                           style={{ backgroundColor: meta.color }}
                         />
                         {meta.label}
                       </span>
-                      <span className="font-mono text-slate-600 dark:text-slate-400">
-                        {d.pixel_count} px
+                      <span className="shrink-0 font-mono text-slate-700 dark:text-slate-300">
+                        +{areaDisplay} ({(d.area_ratio * 100).toFixed(1)}%)
                       </span>
                     </li>
                   );
@@ -281,9 +353,8 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
               </ul>
             )}
 
-            {/* Pair Selector */}
             {changes && changes.pairs.length > 1 && (
-              <div className="mt-auto border-t border-slate-200 pt-3 dark:border-slate-800">
+              <div className="mt-auto border-t border-slate-200 pt-3 dark:border-posko-border">
                 <div className="mb-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
                   Pilih Pasangan Keyframe ({changes.pairs.length}):
                 </div>
@@ -293,10 +364,10 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
                       key={`${p.baseline_frame_id}-${p.current_frame_id}`}
                       type="button"
                       onClick={() => setSelectedPairIdx(idx)}
-                      className={`rounded-md px-2 py-1 text-xs font-mono ${
+                      className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs font-mono ${
                         idx === selectedPairIdx
-                          ? "bg-teal-700 text-white"
-                          : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                          ? "bg-tealaction text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-posko-bg dark:text-slate-300"
                       }`}
                     >
                       #{idx + 1}
@@ -308,10 +379,12 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
           </div>
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+        <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-posko-border dark:text-slate-400">
           Tidak ditemukan pasangan keyframe dalam radius 20 meter antar kedua misi yang dipilih.
         </div>
       )}
     </div>
   );
 }
+
+export default BeforeAfterPage;

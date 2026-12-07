@@ -90,6 +90,8 @@ export interface SystemHealth {
     failed: number;
     sent: number;
   };
+  telemetry_age_sec?: number | null;
+  telemetry_stale?: boolean;
 }
 
 export interface MissionSummary {
@@ -104,6 +106,7 @@ export interface MissionSummary {
   total_landslide_m2: number;
   blocked_roads_count: number;
   baseline_mission_id: string | null;
+  is_simulation?: boolean;
 }
 
 export interface MissionListResponse {
@@ -128,6 +131,8 @@ export interface GeoJsonFeature {
     road_name: string | null;
     frame_id: string;
     review_status: ReviewStatus;
+    source_count?: number;
+    member_poly_ids?: string[];
   };
 }
 
@@ -174,6 +179,7 @@ export interface SimulateIngestResponse {
 export interface ChangeDeltaItem {
   change_type: "NEW_LANDSLIDE" | "FLOOD_EXPANSION" | "CHANNEL_BLOCKAGE";
   pixel_count: number;
+  area_m2?: number;
   area_ratio: number;
   bbox_xywh: number[];
 }
@@ -187,6 +193,10 @@ export interface ChangePairItem {
   inliers: number;
   before_img_url: string;
   after_img_url: string;
+  before_raw_img_url?: string | null;
+  after_raw_img_url?: string | null;
+  warped_before_overlay_url?: string | null;
+  warped_before_raw_url?: string | null;
   deltas: ChangeDeltaItem[];
 }
 
@@ -196,4 +206,12 @@ export interface MissionChangesResponse {
   total_pairs: number;
   aligned_pairs: number;
   pairs: ChangePairItem[];
+}
+
+export interface BasemapInfo {
+  pmtiles_available: boolean;
+  pmtiles_url: string | null;
+  roads_available: boolean;
+  roads_url: string | null;
+  corridor_bbox: number[];
 }

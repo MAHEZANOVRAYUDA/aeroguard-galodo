@@ -54,6 +54,7 @@ describe("BeforeAfterPage (Task 15)", () => {
             {
               change_type: "NEW_LANDSLIDE",
               pixel_count: 850,
+              area_m2: 145.6,
               area_ratio: 0.012,
               bbox_xywh: [10, 20, 30, 30],
             },
@@ -62,15 +63,59 @@ describe("BeforeAfterPage (Task 15)", () => {
       ],
     });
 
-    render(<BeforeAfterPage missions={MOCK_MISSIONS} currentMissionId="MSN-NEW-01" />);
+    const { rerender } = render(
+      <BeforeAfterPage missions={MOCK_MISSIONS} currentMissionId="MSN-NEW-01" />
+    );
 
     await waitFor(() => {
       expect(screen.getByText(/ALIGNED \(42 inliers\)/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Longsor Baru/i)).toBeInTheDocument();
+    expect(screen.getByText(/\+145,6 m²/i)).toBeInTheDocument();
+
+    // Simulate 15s polling passing a fresh missions array reference: baselineId must NOT reset
+    const select = screen.getByLabelText(/Misi Baseline/i) as HTMLSelectElement;
+    expect(select.value).toBe("MSN-BASE-00");
+    rerender(<BeforeAfterPage missions={[...MOCK_MISSIONS]} currentMissionId="MSN-NEW-01" />);
+    expect(select.value).toBe("MSN-BASE-00");
 
     const slider = screen.getByRole("slider", { name: /Geser perbandingan Before-After/i });
     fireEvent.change(slider, { target: { value: "75" } });
     expect(screen.getByText("75%")).toBeInTheDocument();
+  });
+
+  it("retries API fetch when clicking 'Coba Lagi' after an RFC 7807 error", async () => {
+    const spy = vi
+      .spyOn(apiClient, "getMissionChanges")
+      .mockRejectedValueOnce(new Error("Temporary error"))
+      .mockResolvedValueOnce({
+        mission_id: "MSN-NEW-01",
+        baseline_mission_id: "MSN-BASE-00",
+        total_pairs: 1,
+        aligned_pairs: 1,
+        pairs: [
+          {
+            baseline_frame_id: "FRM-001",
+            current_frame_id: "FRM-101",
+            distance_m: 3.1,
+            alignment_status: "ALIGNED",
+            detector_used: "AKAZE",
+            inliers: 55,
+            before_img_url: "/api/v1/media/MSN-BASE-00/overlay/f1.jpg",
+            after_img_url: "/api/v1/media/MSN-NEW-01/overlay/f1.jpg",
+            deltas: [],
+          },
+        ],
+      });
+
+    render(<BeforeAfterPage missions={MOCK_MISSIONS} currentMissionId="MSN-NEW-01" />);
+
+    const retryBtn = await screen.findByRole("button", { name: /Coba Lagi/i });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/ALIGNED \(55 inliers\)/i)).toBeInTheDocument();
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 });
