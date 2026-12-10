@@ -110,3 +110,14 @@ export const GeoJsonFeatureCollectionSchema = z
     ),
   })
   .passthrough();
+
+export const PolygonGeometryUpdateResponseSchema = z
+  .object({
+    poly_id: z.string(),
+    area_m2: z.number(),
+    centroid_lat: z.number(),
+    centroid_lon: z.number(),
+    intersects_road: z.boolean(),
+    road_name: z.string().nullable().optional(),
+  })
+  .passthrough();

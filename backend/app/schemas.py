@@ -291,6 +291,23 @@ class PolygonReviewResponse(BaseModel):
     reviewed_at: str
 
 
+class PolygonGeometryUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    coordinates: list[list[list[float]]] = Field(min_length=1, max_length=16)
+
+
+class PolygonGeometryUpdateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    poly_id: str
+    area_m2: float
+    centroid_lat: float
+    centroid_lon: float
+    intersects_road: bool
+    road_name: str | None = None
+
+
 class AuthStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

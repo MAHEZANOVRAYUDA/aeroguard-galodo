@@ -15,6 +15,8 @@ from edge.adapters.osm_roads import OsmRoadNetworkAdapter
 from edge.domain.entities import HazardClass
 from edge.domain.georef import (
     build_feature_collection,
+    compute_polygon_metrics_utm47s,
+    estimate_scale_uncertainty_pct,
     mask_to_hazard_polygons,
     pixel_to_wgs84,
     project_pixel_ring_to_wgs84,
@@ -427,3 +429,21 @@ class TestOsmRoadIntersectionAndGeoJson:
         hit, name = adapter.find_intersecting_road(ring)
         assert hit is True
         assert name == "Jl. Lintas Padang - Bukittinggi"
+
+    def test_scale_uncertainty_and_utm47s_polygon_metrics(self) -> None:
+        assert estimate_scale_uncertainty_pct(100.0, alt_source="demnas_big") == pytest.approx(5.0)
+        assert estimate_scale_uncertainty_pct(100.0, alt_source="srt_rel_alt") == pytest.approx(8.0)
+        assert estimate_scale_uncertainty_pct(70.0, alt_source="default_fallback") == pytest.approx(25.0)
+
+        ring = [
+            [LEMBAH_ANAI_LON - 0.00045, LEMBAH_ANAI_LAT - 0.00045],
+            [LEMBAH_ANAI_LON + 0.00045, LEMBAH_ANAI_LAT - 0.00045],
+            [LEMBAH_ANAI_LON + 0.00045, LEMBAH_ANAI_LAT + 0.00045],
+            [LEMBAH_ANAI_LON - 0.00045, LEMBAH_ANAI_LAT + 0.00045],
+        ]
+        closed, area_m2, clat, clon = compute_polygon_metrics_utm47s(ring)
+        assert len(closed) == 5
+        assert closed[0] == closed[-1]
+        assert 9500.0 < area_m2 < 10500.0
+        assert clat == pytest.approx(LEMBAH_ANAI_LAT, abs=1e-5)
+        assert clon == pytest.approx(LEMBAH_ANAI_LON, abs=1e-5)

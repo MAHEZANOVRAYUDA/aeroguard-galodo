@@ -101,11 +101,13 @@ export function MissionMapPage() {
   const [errorProblem, setErrorProblem] = useState<ProblemDetail | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [optimisticStatus, setOptimisticStatus] = useState<Record<string, ReviewStatus>>({});
+  const [isEditingGeometry, setIsEditingGeometry] = useState(false);
   const [visibleClasses, setVisibleClasses] = useState<Record<string, boolean>>({
     flood_galodo: true,
     landslide_scar: true,
     debris_blocked_road: true,
     affected_structure: true,
+    normal_water: true,
   });
 
   // Modals
@@ -687,8 +689,43 @@ export function MissionMapPage() {
               selectedFrameId={selectedKeyframe?.frame_id ?? null}
               visibleClasses={visibleClasses}
               isDark={isDark}
+              isEditingGeometry={isEditingGeometry}
               onToggleClass={handleToggleClass}
-              onSelectFeature={(feat) => setSelectedFeatureId(feat.id)}
+              onSelectFeature={(feat) => {
+                setIsEditingGeometry(false);
+                setSelectedFeatureId(feat.id);
+              }}
+              onSaveGeometry={async (polyId, coordinates) => {
+                if (!selectedMissionId) return;
+                const targetFeat = geojson?.features.find((f) => f.id === polyId);
+                const rawId = targetFeat?.properties.member_poly_ids?.[0] ?? polyId;
+                try {
+                  const res = await apiClient.updatePolygonGeometry(rawId, coordinates);
+                  const [freshGeo, missionList] = await Promise.all([
+                    apiClient.getMissionGeoJson(selectedMissionId),
+                    apiClient.listMissions(),
+                  ]);
+                  setGeojson(freshGeo);
+                  setMissions(missionList.items);
+                  setIsEditingGeometry(false);
+                  setToastMessage(
+                    `Batas poligon diperbarui (${res.area_m2.toFixed(1)} m² · UTM 47S).`
+                  );
+                } catch (err) {
+                  setErrorProblem(
+                    err instanceof ApiProblemClientError
+                      ? err.problem
+                      : {
+                          type: "about:blank",
+                          title: "Gagal Menyimpan Batas Poligon",
+                          status: 500,
+                          detail: "Tidak dapat memperbarui geometri poligon.",
+                          instance: `/api/v1/polygons/${rawId}/geometry`,
+                        }
+                  );
+                }
+              }}
+              onCancelEditGeometry={() => setIsEditingGeometry(false)}
             />
           </div>
 
@@ -862,6 +899,8 @@ export function MissionMapPage() {
                         feature={selectedFeature}
                         keyframe={selectedKeyframe}
                         reviewStatus={activeReviewStatus(selectedFeature)}
+                        isEditingGeometry={isEditingGeometry}
+                        onToggleEditGeometry={() => setIsEditingGeometry((prev) => !prev)}
                         onSubmitReview={handleOptimisticReview}
                       />
                     ) : null}
@@ -871,7 +910,10 @@ export function MissionMapPage() {
                       features={sortedFeatures}
                       selectedFeatureId={selectedFeatureId}
                       getReviewStatus={activeReviewStatus}
-                      onSelectFeature={setSelectedFeatureId}
+                      onSelectFeature={(id) => {
+                        setIsEditingGeometry(false);
+                        setSelectedFeatureId(id);
+                      }}
                     />
                   </>
                 )}

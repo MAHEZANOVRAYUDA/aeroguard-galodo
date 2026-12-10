@@ -10,7 +10,6 @@ import {
   type KeyframeItem,
 } from "../../entities/mission/types";
 import {
-  ACTIVE_HAZARD_FILTERS,
   buildFlightPathGeoJson,
   buildMapStyle,
   computeFeatureCenter,
@@ -33,8 +32,11 @@ interface OfflineHazardMapProps {
   selectedFrameId?: string | null;
   visibleClasses: Record<string, boolean>;
   isDark: boolean;
+  isEditingGeometry?: boolean;
   onToggleClass: (classKey: string) => void;
   onSelectFeature: (feature: GeoJsonFeature) => void;
+  onSaveGeometry?: (polyId: string, coordinates: number[][][]) => Promise<void>;
+  onCancelEditGeometry?: () => void;
 }
 
 export function OfflineHazardMap({
@@ -46,8 +48,11 @@ export function OfflineHazardMap({
   selectedFrameId = null,
   visibleClasses,
   isDark,
+  isEditingGeometry = false,
   onToggleClass,
   onSelectFeature,
+  onSaveGeometry,
+  onCancelEditGeometry,
 }: OfflineHazardMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -64,6 +69,9 @@ export function OfflineHazardMap({
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [basemapMode, setBasemapMode] = useState<BasemapMode>("offline");
   const [showOsmOverlay, setShowOsmOverlay] = useState<boolean>(true);
+  const [showFlightPath, setShowFlightPath] = useState<boolean>(true);
+  const [isSavingGeometry, setIsSavingGeometry] = useState<boolean>(false);
+  const draftRingRef = useRef<number[][] | null>(null);
   const [legendExpanded, setLegendExpanded] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
   );
@@ -73,8 +81,10 @@ export function OfflineHazardMap({
   );
   const basemapModeRef = useRef<BasemapMode>(basemapMode);
   const showOsmOverlayRef = useRef<boolean>(showOsmOverlay);
+  const showFlightPathRef = useRef<boolean>(showFlightPath);
   basemapModeRef.current = basemapMode;
   showOsmOverlayRef.current = showOsmOverlay;
+  showFlightPathRef.current = showFlightPath;
 
   geojsonRef.current = geojson;
   roadsRef.current = roadsGeoJson;
@@ -242,6 +252,7 @@ export function OfflineHazardMap({
         });
       }
 
+      const flightVisibility = showFlightPathRef.current ? "visible" : "none";
       if (!map.getSource("flight-path")) {
         map.addSource("flight-path", {
           type: "geojson",
@@ -254,6 +265,7 @@ export function OfflineHazardMap({
           type: "line",
           source: "flight-path",
           filter: ["==", ["get", "kind"], "track"],
+          layout: { visibility: flightVisibility },
           paint: {
             "line-color": "#14B8A6",
             "line-width": 2.2,
@@ -267,6 +279,7 @@ export function OfflineHazardMap({
           type: "circle",
           source: "flight-path",
           filter: ["==", ["get", "kind"], "waypoint"],
+          layout: { visibility: flightVisibility },
           paint: {
             "circle-radius": ["case", ["==", ["get", "is_active"], true], 7.5, 4.5],
             "circle-color": ["case", ["==", ["get", "is_active"], true], "#38BDF8", "#14B8A6"],
@@ -570,6 +583,22 @@ export function OfflineHazardMap({
     else map.once("styledata", applyVis);
   }, [showOsmOverlay]);
 
+  // Toggle drone flight track & waypoint visibility interactively
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const vis = showFlightPath ? "visible" : "none";
+    const applyVis = () => {
+      for (const layerId of ["flight-track-line", "flight-waypoints"]) {
+        if (map.getLayer(layerId)) {
+          map.setLayoutProperty(layerId, "visibility", vis);
+        }
+      }
+    };
+    if (map.isStyleLoaded()) applyVis();
+    else map.once("styledata", applyVis);
+  }, [showFlightPath]);
+
   // Sync offline OSM corridor roads & waterways
   useEffect(() => {
     const map = mapRef.current;
@@ -633,6 +662,85 @@ export function OfflineHazardMap({
       map.once("styledata", updateSource);
     }
   }, [filteredFeatures, selectedPolyId, geojson?.metadata.mission_id, keyframes]);
+
+  // Interactive vertex editing handles for selected Polygon
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isEditingGeometry || !selectedPolyId || !geojson) {
+      draftRingRef.current = null;
+      return;
+    }
+    const targetFeature = geojson.features.find((f) => f.id === selectedPolyId);
+    if (!targetFeature || targetFeature.geometry.type !== "Polygon") {
+      draftRingRef.current = null;
+      return;
+    }
+    const outerRing = (targetFeature.geometry.coordinates as number[][][])[0];
+    if (!outerRing || outerRing.length < 4) return;
+
+    // Clone open ring (exclude closing point) and subsample to max 24 handles for smooth UX
+    const openPts = outerRing.slice(0, -1).map((pt) => [pt[0], pt[1]]);
+    const workingRing = [...openPts, [...openPts[0]]];
+    draftRingRef.current = workingRing;
+
+    const step = Math.max(1, Math.ceil(openPts.length / 24));
+    const handleIndices: number[] = [];
+    for (let i = 0; i < openPts.length; i += step) {
+      handleIndices.push(i);
+    }
+
+    const pushDraftToMap = () => {
+      const src = map.getSource("hazards") as maplibregl.GeoJSONSource | undefined;
+      if (!src || !draftRingRef.current) return;
+      src.setData({
+        type: "FeatureCollection",
+        features: filteredFeatures.map((f) => ({
+          type: "Feature" as const,
+          id: f.id,
+          geometry:
+            f.id === selectedPolyId
+              ? { type: "Polygon" as const, coordinates: [draftRingRef.current!] }
+              : f.geometry,
+          properties: {
+            ...f.properties,
+            poly_id: f.id,
+            is_selected: f.id === selectedPolyId,
+          },
+        })),
+      });
+    };
+
+    const markers: maplibregl.Marker[] = [];
+    for (const idx of handleIndices) {
+      const el = document.createElement("div");
+      el.style.width = "14px";
+      el.style.height = "14px";
+      el.style.borderRadius = "9999px";
+      el.style.backgroundColor = "#38BDF8";
+      el.style.border = "2px solid #FFFFFF";
+      el.style.boxShadow = "0 1px 4px rgba(15, 23, 42, 0.45)";
+      el.style.cursor = "grab";
+
+      const marker = new maplibregl.Marker({ element: el, draggable: true })
+        .setLngLat([openPts[idx][0], openPts[idx][1]])
+        .addTo(map);
+
+      marker.on("drag", () => {
+        const lngLat = marker.getLngLat();
+        if (!draftRingRef.current) return;
+        draftRingRef.current[idx] = [lngLat.lng, lngLat.lat];
+        if (idx === 0) {
+          draftRingRef.current[draftRingRef.current.length - 1] = [lngLat.lng, lngLat.lat];
+        }
+        pushDraftToMap();
+      });
+      markers.push(marker);
+    }
+
+    return () => {
+      for (const m of markers) m.remove();
+    };
+  }, [isEditingGeometry, selectedPolyId, geojson, filteredFeatures]);
 
   const handleRecenterToMission = useCallback(() => {
     const map = mapRef.current;
@@ -778,6 +886,35 @@ export function OfflineHazardMap({
         ) : null}
       </div>
 
+      {/* Interactive Vertex Edit Floating Bar */}
+      {isEditingGeometry && selectedPolyId ? (
+        <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-sky-500/60 bg-slate-950/95 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-sm">
+          <span className="font-medium text-sky-200">Mode Edit Batas — Geser titik biru</span>
+          <button
+            type="button"
+            disabled={isSavingGeometry}
+            onClick={() => {
+              if (!onSaveGeometry || !draftRingRef.current) return;
+              setIsSavingGeometry(true);
+              void onSaveGeometry(selectedPolyId, [draftRingRef.current]).finally(() =>
+                setIsSavingGeometry(false)
+              );
+            }}
+            className="min-h-[32px] rounded bg-tealaction px-2.5 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-60"
+          >
+            {isSavingGeometry ? "Menyimpan..." : "Simpan Batas"}
+          </button>
+          <button
+            type="button"
+            disabled={isSavingGeometry}
+            onClick={() => onCancelEditGeometry?.()}
+            className="min-h-[32px] rounded border border-slate-600 px-2.5 py-1 font-medium text-slate-200 hover:bg-slate-800"
+          >
+            Batal
+          </button>
+        </div>
+      ) : null}
+
       {/* Floating Collapsible Layer & Map Reference Legend */}
       <aside
         aria-label="Kontrol Layer Kelas Bahaya"
@@ -803,7 +940,7 @@ export function OfflineHazardMap({
         {legendExpanded ? (
           <div className="border-t border-slate-200 px-3 pb-2.5 pt-2 dark:border-posko-border">
             <div className="space-y-1">
-              {ACTIVE_HAZARD_FILTERS.map((cls) => (
+              {HAZARD_CLASSES.map((cls) => (
                 <label
                   key={cls.key}
                   className="flex min-h-[36px] cursor-pointer items-center gap-2 rounded px-1 text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/60 lg:min-h-[28px]"
@@ -834,6 +971,16 @@ export function OfflineHazardMap({
                 />
                 <span className="truncate font-medium">Overlay Jalan & Sungai OSM</span>
               </label>
+              <label className="mb-1 flex min-h-[32px] cursor-pointer items-center gap-2 rounded px-1 text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/60 lg:min-h-[26px]">
+                <input
+                  type="checkbox"
+                  checked={showFlightPath}
+                  onChange={() => setShowFlightPath((prev) => !prev)}
+                  className="h-3.5 w-3.5 rounded border-slate-400 accent-teal-700"
+                />
+                <span className="inline-block w-3.5 border-t-2 border-dashed border-teal-400" aria-hidden="true" />
+                <span className="truncate font-medium">Jalur Terbang Drone</span>
+              </label>
               <div className="flex items-center gap-2 py-0.5">
                 <span className="inline-block h-1 w-4 rounded bg-amber-500" aria-hidden="true" />
                 <span>Jalan Utama / Nasional</span>
@@ -842,12 +989,23 @@ export function OfflineHazardMap({
                 <span className="inline-block h-1 w-4 rounded bg-sky-500" aria-hidden="true" />
                 <span>Sungai / Alur Air</span>
               </div>
-              <div className="flex items-center gap-2 py-0.5">
-                <span
-                  className="inline-block w-4 border-t-2 border-dashed border-teal-400"
-                  aria-hidden="true"
-                />
-                <span>Jalur Terbang Drone</span>
+              <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-0.5 border-t border-slate-200/80 pt-1.5 text-[10px] dark:border-posko-border">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full border border-sky-400 bg-sky-400/30" aria-hidden="true" />
+                  Dipilih
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full border border-emerald-700 bg-emerald-700/30" aria-hidden="true" />
+                  Terkonfirmasi
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full border border-purple-400 bg-purple-400/30" aria-hidden="true" />
+                  Potong Jalan
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full border border-slate-400 bg-slate-400/30" aria-hidden="true" />
+                  Ditolak
+                </span>
               </div>
             </div>
           </div>

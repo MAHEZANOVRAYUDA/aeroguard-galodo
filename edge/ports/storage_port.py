@@ -106,6 +106,20 @@ class MissionRepository(ABC):
         """Fetch a single hazard polygon by its identifier."""
 
     @abstractmethod
+    def update_polygon_geometry(
+        self,
+        poly_id: str,
+        *,
+        geojson_text: str,
+        area_m2: float,
+        centroid_lat: float,
+        centroid_lon: float,
+        intersects_road: bool,
+        road_name: str | None,
+    ) -> None:
+        """Update polygon geometry/area/centroid and recalculate mission KPIs."""
+
+    @abstractmethod
     def list_reviews_by_mission(self, mission_id: str) -> list[dict[str, Any]]:
         """Return all operator review records joined with polygon & keyframe metadata."""
 

@@ -14,6 +14,7 @@ import {
   BasemapInfoSchema,
   GeoJsonFeatureCollectionSchema,
   MissionListResponseSchema,
+  PolygonGeometryUpdateResponseSchema,
   SimulateIngestResponseSchema,
   SystemHealthSchema,
 } from "./schemas";
@@ -383,6 +384,28 @@ export const apiClient = {
 
   getMetricsCsvUrl(missionId: string): string {
     return `/api/v1/missions/${encodeURIComponent(missionId)}/metrics.csv`;
+  },
+
+  async updatePolygonGeometry(
+    polyId: string,
+    coordinates: number[][][]
+  ): Promise<{
+    poly_id: string;
+    area_m2: number;
+    centroid_lat: number;
+    centroid_lon: number;
+    intersects_road: boolean;
+    road_name?: string | null;
+  }> {
+    return requestJson(
+      `/api/v1/polygons/${encodeURIComponent(polyId)}/geometry`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ coordinates }),
+      },
+      PolygonGeometryUpdateResponseSchema
+    );
   },
 
   async downloadBinaryFile(url: string, fallbackFilename: string): Promise<void> {

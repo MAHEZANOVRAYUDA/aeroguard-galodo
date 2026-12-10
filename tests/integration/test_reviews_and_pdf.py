@@ -129,3 +129,33 @@ def test_hitl_review_active_learning_zip_and_offline_pdf_sitrep(tmp_path: Path) 
     )
     assert missing_res.status_code == 404
     assert missing_res.headers["content-type"].startswith("application/problem+json")
+
+    # 5. PATCH polygon geometry recalculates UTM 47S area & updates GeoJSON
+    raw_feat = geo_res.json()["features"][0]
+    raw_poly_id = (
+        raw_feat["properties"].get("member_poly_ids", [raw_feat["id"]])[0]
+        if raw_feat["properties"].get("member_poly_ids")
+        else raw_feat["id"]
+    )
+    new_ring = [
+        [100.3414, -0.4786],
+        [100.3423, -0.4786],
+        [100.3423, -0.4777],
+        [100.3414, -0.4777],
+        [100.3414, -0.4786],
+    ]
+    patch_res = client.patch(
+        f"/api/v1/polygons/{raw_poly_id}/geometry",
+        json={"coordinates": [new_ring]},
+    )
+    assert patch_res.status_code == 200
+    patch_body = patch_res.json()
+    assert patch_body["poly_id"] == raw_poly_id
+    assert 9000.0 < patch_body["area_m2"] < 11000.0
+
+    # Invalid geometry (< 3 points) returns 422 RFC 7807
+    bad_patch = client.patch(
+        f"/api/v1/polygons/{raw_poly_id}/geometry",
+        json={"coordinates": [[[100.34, -0.47], [100.35, -0.47]]]},
+    )
+    assert bad_patch.status_code == 422

@@ -18,10 +18,14 @@ from backend.app.dependencies import get_repo, get_settings, require_operator
 from edge.config import EdgeSettings
 from backend.app.schemas import (
     ApiProblemError,
+    PolygonGeometryUpdateRequest,
+    PolygonGeometryUpdateResponse,
     PolygonReviewRequest,
     PolygonReviewResponse,
 )
+from edge.adapters.osm_roads import OsmRoadNetworkAdapter
 from edge.domain.entities import OperatorReview
+from edge.domain.georef import compute_polygon_metrics_utm47s
 from edge.ports.storage_port import MissionRepository
 
 router = APIRouter(prefix="/api/v1", tags=["reviews"], dependencies=[Depends(require_operator)])
@@ -92,6 +96,82 @@ def submit_polygon_review(
         hazard_class=updated_class,
         is_hard_negative=review.is_hard_negative,
         reviewed_at=review.reviewed_at,
+    )
+
+
+@router.patch("/polygons/{poly_id}/geometry", response_model=PolygonGeometryUpdateResponse)
+def update_polygon_geometry_endpoint(
+    poly_id: str,
+    payload: PolygonGeometryUpdateRequest,
+    repo: MissionRepository = Depends(get_repo),
+    settings: EdgeSettings = Depends(get_settings),
+    _operator: None = Depends(require_operator),
+) -> PolygonGeometryUpdateResponse:
+    poly = repo.get_polygon(poly_id)
+    if poly is None:
+        raise ApiProblemError(
+            status=404,
+            title="Polygon Not Found",
+            detail=f"Poligon bahaya '{poly_id}' tidak ditemukan.",
+            problem_type="https://aeroguard.local/problems/polygon-not-found",
+        )
+
+    outer_ring = payload.coordinates[0]
+    if len(outer_ring) > 2000:
+        raise ApiProblemError(
+            status=422,
+            title="Invalid Polygon Geometry",
+            detail="Jumlah simpul poligon melebihi batas maksimum 2000 titik.",
+            problem_type="https://aeroguard.local/problems/invalid-polygon-geometry",
+        )
+    for pt in outer_ring:
+        if len(pt) < 2 or not (-180.0 <= pt[0] <= 180.0) or not (-90.0 <= pt[1] <= 90.0):
+            raise ApiProblemError(
+                status=422,
+                title="Invalid Polygon Coordinates",
+                detail="Setiap titik poligon wajib berupa [lon, lat] WGS84 yang valid.",
+                problem_type="https://aeroguard.local/problems/invalid-polygon-geometry",
+            )
+
+    try:
+        closed_ring, area_m2, centroid_lat, centroid_lon = compute_polygon_metrics_utm47s(outer_ring)
+    except ValueError as exc:
+        raise ApiProblemError(
+            status=422,
+            title="Invalid Polygon Geometry",
+            detail=str(exc),
+            problem_type="https://aeroguard.local/problems/invalid-polygon-geometry",
+        ) from exc
+
+    intersects_road = False
+    road_name: str | None = None
+    if settings.osm_roads_path.exists():
+        try:
+            road_adapter = OsmRoadNetworkAdapter(settings.osm_roads_path)
+            intersects_road, road_name = road_adapter.find_intersecting_road(
+                [(pt[0], pt[1]) for pt in closed_ring]
+            )
+        except Exception:
+            intersects_road = poly.intersects_road
+            road_name = poly.road_name
+
+    geojson_text = json.dumps({"type": "Polygon", "coordinates": [closed_ring]}, separators=(",", ":"))
+    repo.update_polygon_geometry(
+        poly_id,
+        geojson_text=geojson_text,
+        area_m2=area_m2,
+        centroid_lat=centroid_lat,
+        centroid_lon=centroid_lon,
+        intersects_road=intersects_road,
+        road_name=road_name,
+    )
+    return PolygonGeometryUpdateResponse(
+        poly_id=poly_id,
+        area_m2=area_m2,
+        centroid_lat=centroid_lat,
+        centroid_lon=centroid_lon,
+        intersects_road=intersects_road,
+        road_name=road_name,
     )
 
 

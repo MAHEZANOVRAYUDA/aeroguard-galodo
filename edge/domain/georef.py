@@ -97,6 +97,52 @@ def resolve_agl_altitude(
     return float(default_agl_m), "default_fallback"
 
 
+def estimate_scale_uncertainty_pct(
+    alt_agl_m: float,
+    *,
+    alt_source: str = "demnas_big",
+) -> float:
+    """Estimate potential area scale uncertainty (%) from DEM/baro elevation delta.
+
+    Under Nadir (-90°) projection, area error scales as ~2 * dZ / H_AGL.
+    """
+    safe_agl = max(float(alt_agl_m), 10.0)
+    if alt_source == "demnas_big":
+        dz_m = 2.5
+    elif alt_source in {"srt_rel_alt", "srt_rel_alt_sanity_fallback"}:
+        dz_m = 4.0
+    else:
+        return 25.0
+    return round(min(30.0, (2.0 * dz_m / safe_agl) * 100.0), 1)
+
+
+def compute_polygon_metrics_utm47s(
+    ring_wgs84: Sequence[Sequence[float]],
+) -> tuple[list[list[float]], float, float, float]:
+    """Normalize a WGS84 outer ring and compute exact UTM 47S area (m²) and WGS84 centroid.
+
+    Returns (closed_ring_wgs84, area_m2, centroid_lat, centroid_lon).
+    """
+    if len(ring_wgs84) < 3:
+        raise ValueError("Poligon membutuhkan minimal 3 titik koordinat.")
+    closed_ring = [[float(pt[0]), float(pt[1])] for pt in ring_wgs84]
+    if closed_ring[0] != closed_ring[-1]:
+        closed_ring.append(closed_ring[0])
+    if len(closed_ring) < 4:
+        raise ValueError("Ring poligon tertutup membutuhkan minimal 4 titik koordinat.")
+
+    utm_pts = [_WGS84_TO_UTM47S.transform(lon, lat) for lon, lat in closed_ring]
+    shp = ShapelyPolygon(utm_pts)
+    if not shp.is_valid:
+        shp = shp.buffer(0)
+    if shp.is_empty or shp.area <= 0.0:
+        raise ValueError("Poligon tidak valid atau memiliki luas 0 m².")
+
+    centroid_utm = shp.centroid
+    centroid_lon, centroid_lat = _UTM47S_TO_WGS84.transform(centroid_utm.x, centroid_utm.y)
+    return closed_ring, float(shp.area), float(centroid_lat), float(centroid_lon)
+
+
 def compute_deduplicated_area_m2(
     wgs84_rings: Sequence[Sequence[Sequence[float]]],
 ) -> float:

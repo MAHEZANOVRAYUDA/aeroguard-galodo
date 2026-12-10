@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Eye, Layers, MapPin, Maximize2, X, XCircle } from "lucide-react";
+import { CheckCircle2, Eye, Layers, MapPin, Maximize2, Pencil, X, XCircle } from "lucide-react";
 import {
   HAZARD_CLASSES,
   HAZARD_COLOR_MAP,
@@ -14,6 +14,8 @@ interface PolygonEvidenceCardProps {
   feature: GeoJsonFeature;
   keyframe: KeyframeItem | null;
   reviewStatus: ReviewStatus;
+  isEditingGeometry?: boolean;
+  onToggleEditGeometry?: () => void;
   onSubmitReview: (
     polyId: string,
     verdict: "confirmed" | "rejected",
@@ -29,6 +31,8 @@ export function PolygonEvidenceCard({
   feature,
   keyframe,
   reviewStatus,
+  isEditingGeometry = false,
+  onToggleEditGeometry,
   onSubmitReview,
 }: PolygonEvidenceCardProps) {
   const [correctedClass, setCorrectedClass] = useState<string>("");
@@ -119,6 +123,24 @@ export function PolygonEvidenceCard({
           </span>
         </div>
       </div>
+
+      {onToggleEditGeometry && feature.geometry.type === "Polygon" ? (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={onToggleEditGeometry}
+            aria-pressed={isEditingGeometry}
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition ${
+              isEditingGeometry
+                ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-posko-border dark:bg-posko-surface dark:text-slate-200 dark:hover:bg-slate-800"
+            }`}
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{isEditingGeometry ? "Sedang Edit Batas di Peta..." : "Edit Batas Poligon"}</span>
+          </button>
+        </div>
+      ) : null}
 
       {feature.properties.intersects_road && feature.properties.road_name ? (
         <div
