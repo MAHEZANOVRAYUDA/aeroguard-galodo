@@ -164,6 +164,7 @@ def update_polygon_geometry_endpoint(
         centroid_lon=centroid_lon,
         intersects_road=intersects_road,
         road_name=road_name,
+        related_poly_ids=payload.related_poly_ids,
     )
     return PolygonGeometryUpdateResponse(
         poly_id=poly_id,

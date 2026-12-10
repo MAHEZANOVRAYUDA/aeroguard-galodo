@@ -130,13 +130,11 @@ def test_hitl_review_active_learning_zip_and_offline_pdf_sitrep(tmp_path: Path) 
     assert missing_res.status_code == 404
     assert missing_res.headers["content-type"].startswith("application/problem+json")
 
-    # 5. PATCH polygon geometry recalculates UTM 47S area & updates GeoJSON
+    # 5. PATCH polygon geometry recalculates UTM 47S area & updates GeoJSON (including related_poly_ids)
     raw_feat = geo_res.json()["features"][0]
-    raw_poly_id = (
-        raw_feat["properties"].get("member_poly_ids", [raw_feat["id"]])[0]
-        if raw_feat["properties"].get("member_poly_ids")
-        else raw_feat["id"]
-    )
+    members = raw_feat["properties"].get("member_poly_ids") or [raw_feat["id"]]
+    raw_poly_id = members[0]
+    related_ids = members[1:]
     new_ring = [
         [100.3414, -0.4786],
         [100.3423, -0.4786],
@@ -146,7 +144,7 @@ def test_hitl_review_active_learning_zip_and_offline_pdf_sitrep(tmp_path: Path) 
     ]
     patch_res = client.patch(
         f"/api/v1/polygons/{raw_poly_id}/geometry",
-        json={"coordinates": [new_ring]},
+        json={"coordinates": [new_ring], "related_poly_ids": related_ids},
     )
     assert patch_res.status_code == 200
     patch_body = patch_res.json()

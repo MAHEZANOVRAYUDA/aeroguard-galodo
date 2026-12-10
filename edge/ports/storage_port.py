@@ -116,8 +116,9 @@ class MissionRepository(ABC):
         centroid_lon: float,
         intersects_road: bool,
         road_name: str | None,
+        related_poly_ids: Sequence[str] = (),
     ) -> None:
-        """Update polygon geometry/area/centroid and recalculate mission KPIs."""
+        """Update polygon geometry/area/centroid (and siblings if consolidated) and recalculate mission KPIs."""
 
     @abstractmethod
     def list_reviews_by_mission(self, mission_id: str) -> list[dict[str, Any]]:

@@ -295,6 +295,7 @@ class PolygonGeometryUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     coordinates: list[list[list[float]]] = Field(min_length=1, max_length=16)
+    related_poly_ids: list[str] = Field(default_factory=list, max_length=256)
 
 
 class PolygonGeometryUpdateResponse(BaseModel):

@@ -388,7 +388,8 @@ export const apiClient = {
 
   async updatePolygonGeometry(
     polyId: string,
-    coordinates: number[][][]
+    coordinates: number[][][],
+    relatedPolyIds: string[] = []
   ): Promise<{
     poly_id: string;
     area_m2: number;
@@ -402,7 +403,7 @@ export const apiClient = {
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ coordinates }),
+        body: JSON.stringify({ coordinates, related_poly_ids: relatedPolyIds }),
       },
       PolygonGeometryUpdateResponseSchema
     );

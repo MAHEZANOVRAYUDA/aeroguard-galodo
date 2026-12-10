@@ -698,9 +698,11 @@ export function MissionMapPage() {
               onSaveGeometry={async (polyId, coordinates) => {
                 if (!selectedMissionId) return;
                 const targetFeat = geojson?.features.find((f) => f.id === polyId);
-                const rawId = targetFeat?.properties.member_poly_ids?.[0] ?? polyId;
+                const members = targetFeat?.properties.member_poly_ids ?? [];
+                const rawId = members[0] ?? polyId;
+                const relatedIds = members.slice(1);
                 try {
-                  const res = await apiClient.updatePolygonGeometry(rawId, coordinates);
+                  const res = await apiClient.updatePolygonGeometry(rawId, coordinates, relatedIds);
                   const [freshGeo, missionList] = await Promise.all([
                     apiClient.getMissionGeoJson(selectedMissionId),
                     apiClient.listMissions(),

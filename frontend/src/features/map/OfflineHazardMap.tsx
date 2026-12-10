@@ -71,6 +71,7 @@ export function OfflineHazardMap({
   const [showOsmOverlay, setShowOsmOverlay] = useState<boolean>(true);
   const [showFlightPath, setShowFlightPath] = useState<boolean>(true);
   const [isSavingGeometry, setIsSavingGeometry] = useState<boolean>(false);
+  const [editRingVersion, setEditRingVersion] = useState<number>(0);
   const draftRingRef = useRef<number[][] | null>(null);
   const [legendExpanded, setLegendExpanded] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
@@ -664,9 +665,9 @@ export function OfflineHazardMap({
   }, [filteredFeatures, selectedPolyId, geojson?.metadata.mission_id, keyframes]);
 
   // Interactive vertex editing handles for selected Polygon
+  // Initialize simplified draft ring when entering edit mode or changing target polygon
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !isEditingGeometry || !selectedPolyId || !geojson) {
+    if (!isEditingGeometry || !selectedPolyId || !geojson) {
       draftRingRef.current = null;
       return;
     }
@@ -678,15 +679,26 @@ export function OfflineHazardMap({
     const outerRing = (targetFeature.geometry.coordinates as number[][][])[0];
     if (!outerRing || outerRing.length < 4) return;
 
-    // Clone open ring (exclude closing point) and subsample to max 24 handles for smooth UX
-    const openPts = outerRing.slice(0, -1).map((pt) => [pt[0], pt[1]]);
-    const workingRing = [...openPts, [...openPts[0]]];
-    draftRingRef.current = workingRing;
+    const rawPts = outerRing.slice(0, -1).map((pt) => [pt[0], pt[1]]);
+    // Uniformly simplify to <= 20 vertices so EVERY vertex in draftRing has a handle (no spikes!)
+    const maxHandles = 20;
+    let openPts = rawPts;
+    if (rawPts.length > maxHandles) {
+      const step = rawPts.length / maxHandles;
+      openPts = [];
+      for (let i = 0; i < maxHandles; i++) {
+        openPts.push(rawPts[Math.floor(i * step)]);
+      }
+    }
+    draftRingRef.current = [...openPts, [...openPts[0]]];
+    setEditRingVersion((v) => v + 1);
+  }, [isEditingGeometry, selectedPolyId, geojson]);
 
-    const step = Math.max(1, Math.ceil(openPts.length / 24));
-    const handleIndices: number[] = [];
-    for (let i = 0; i < openPts.length; i += step) {
-      handleIndices.push(i);
+  useEffect(() => {
+    const map = mapRef.current;
+    const ring = draftRingRef.current;
+    if (!map || !isEditingGeometry || !selectedPolyId || !ring || ring.length < 4) {
+      return;
     }
 
     const pushDraftToMap = () => {
@@ -710,19 +722,25 @@ export function OfflineHazardMap({
       });
     };
 
+    pushDraftToMap();
+
+    const openCount = ring.length - 1;
     const markers: maplibregl.Marker[] = [];
-    for (const idx of handleIndices) {
+
+    for (let idx = 0; idx < openCount; idx++) {
+      // 1. Primary draggable vertex handle (right-click or double-click to remove if > 3 pts)
       const el = document.createElement("div");
+      el.title = "Geser titik · Klik kanan / 2x klik untuk hapus";
       el.style.width = "14px";
       el.style.height = "14px";
       el.style.borderRadius = "9999px";
       el.style.backgroundColor = "#38BDF8";
       el.style.border = "2px solid #FFFFFF";
-      el.style.boxShadow = "0 1px 4px rgba(15, 23, 42, 0.45)";
+      el.style.boxShadow = "0 1px 4px rgba(15, 23, 42, 0.5)";
       el.style.cursor = "grab";
 
       const marker = new maplibregl.Marker({ element: el, draggable: true })
-        .setLngLat([openPts[idx][0], openPts[idx][1]])
+        .setLngLat([ring[idx][0], ring[idx][1]])
         .addTo(map);
 
       marker.on("drag", () => {
@@ -734,13 +752,49 @@ export function OfflineHazardMap({
         }
         pushDraftToMap();
       });
+
+      const removeVertex = (ev: MouseEvent) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!draftRingRef.current || draftRingRef.current.length <= 4) return;
+        const pts = draftRingRef.current.slice(0, -1);
+        pts.splice(idx, 1);
+        draftRingRef.current = [...pts, [...pts[0]]];
+        setEditRingVersion((v) => v + 1);
+      };
+      el.addEventListener("contextmenu", removeVertex);
+      el.addEventListener("dblclick", removeVertex);
       markers.push(marker);
+
+      // 2. Midpoint "+" ghost handle to insert a new vertex cleanly
+      const nextIdx = (idx + 1) % openCount;
+      const midLon = (ring[idx][0] + ring[nextIdx][0]) * 0.5;
+      const midLat = (ring[idx][1] + ring[nextIdx][1]) * 0.5;
+      const midEl = document.createElement("div");
+      midEl.title = "Klik untuk tambah titik baru";
+      midEl.style.width = "10px";
+      midEl.style.height = "10px";
+      midEl.style.borderRadius = "9999px";
+      midEl.style.backgroundColor = "rgba(56, 189, 248, 0.45)";
+      midEl.style.border = "1.5px solid #FFFFFF";
+      midEl.style.cursor = "pointer";
+
+      const midMarker = new maplibregl.Marker({ element: midEl }).setLngLat([midLon, midLat]).addTo(map);
+      midEl.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!draftRingRef.current) return;
+        const pts = draftRingRef.current.slice(0, -1);
+        pts.splice(idx + 1, 0, [midLon, midLat]);
+        draftRingRef.current = [...pts, [...pts[0]]];
+        setEditRingVersion((v) => v + 1);
+      });
+      markers.push(midMarker);
     }
 
     return () => {
       for (const m of markers) m.remove();
     };
-  }, [isEditingGeometry, selectedPolyId, geojson, filteredFeatures]);
+  }, [isEditingGeometry, selectedPolyId, editRingVersion, filteredFeatures]);
 
   const handleRecenterToMission = useCallback(() => {
     const map = mapRef.current;

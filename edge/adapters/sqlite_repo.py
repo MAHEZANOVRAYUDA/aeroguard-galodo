@@ -494,31 +494,44 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
         centroid_lon: float,
         intersects_road: bool,
         road_name: str | None,
+        related_poly_ids: Sequence[str] = (),
     ) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE spatial_polygons
-                SET geojson_text = ?, area_m2 = ?, centroid_lat = ?, centroid_lon = ?,
-                    intersects_road = ?, road_name = ?
-                WHERE poly_id = ?
-                """,
-                (
-                    geojson_text,
-                    float(area_m2),
-                    float(centroid_lat),
-                    float(centroid_lon),
-                    int(intersects_road),
-                    road_name,
-                    poly_id,
-                ),
-            )
-            m_row = conn.execute(
+            target_row = conn.execute(
                 "SELECT mission_id FROM spatial_polygons WHERE poly_id = ?",
                 (poly_id,),
             ).fetchone()
-            if m_row is not None:
-                self._recalculate_mission_kpis_in_tx(conn, str(m_row["mission_id"]))
+            if target_row is None:
+                return
+            mission_id = str(target_row["mission_id"])
+
+            ids_to_update = [poly_id]
+            seen = {poly_id}
+            for rel_id in related_poly_ids:
+                if rel_id and rel_id not in seen:
+                    seen.add(rel_id)
+                    ids_to_update.append(rel_id)
+
+            for pid in ids_to_update:
+                conn.execute(
+                    """
+                    UPDATE spatial_polygons
+                    SET geojson_text = ?, area_m2 = ?, centroid_lat = ?, centroid_lon = ?,
+                        intersects_road = ?, road_name = ?
+                    WHERE poly_id = ? AND mission_id = ?
+                    """,
+                    (
+                        geojson_text,
+                        float(area_m2),
+                        float(centroid_lat),
+                        float(centroid_lon),
+                        int(intersects_road),
+                        road_name,
+                        pid,
+                        mission_id,
+                    ),
+                )
+            self._recalculate_mission_kpis_in_tx(conn, mission_id)
 
     def list_reviews_by_mission(self, mission_id: str) -> list[dict[str, Any]]:
         with self._connect(readonly=True) as conn:
