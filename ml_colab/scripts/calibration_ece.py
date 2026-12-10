@@ -194,6 +194,7 @@ def build_model_manifest(
     mean: Sequence[float] = (0.485, 0.456, 0.406),
     std: Sequence[float] = (0.229, 0.224, 0.225),
     input_layout: str = "NCHW",
+    enable_clahe: bool = True,
 ) -> dict[str, Any]:
     """Generate the canonical `models/model_manifest.json` contract consumed by Edge HAL."""
     classes = [HAZARD_CLASS_NAMES[HazardClass(i)] for i in range(6)]
@@ -204,6 +205,7 @@ def build_model_manifest(
         "input_height": int(input_height),
         "input_layout": str(input_layout),
         "num_classes": 6,
+        "enable_clahe": bool(enable_clahe),
         "temperature": round(float(temperature), 5),
         "confidence_threshold": float(confidence_threshold),
         "mean": [float(x) for x in mean],

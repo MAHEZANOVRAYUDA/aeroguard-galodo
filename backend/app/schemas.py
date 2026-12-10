@@ -64,6 +64,11 @@ class SystemHealthResponse(BaseModel):
     app_env: Literal["laptop_dev", "rpi_field"]
     inference_backend: Literal["onnx", "hailo", "mock"]
     model_path: str
+    model_version: str = "unknown"
+    model_size_bytes: int = 0
+    is_mvp_stub: bool = False
+    temperature: float = 1.0
+    camera_calibrated: bool = False
     telemetry: TelemetrySummary
     sync_queue: SyncQueueSummary
     telemetry_age_sec: int | None = None
@@ -143,8 +148,8 @@ class KeyframeListResponse(BaseModel):
 class GeoJsonPolygonGeometry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["Polygon"]
-    coordinates: list[list[list[float]]]
+    type: Literal["Polygon", "MultiPolygon"]
+    coordinates: list[list[list[float]]] | list[list[list[list[float]]]]
 
 
 class GeoJsonFeatureProperties(BaseModel):
@@ -284,3 +289,38 @@ class PolygonReviewResponse(BaseModel):
     hazard_class: str
     is_hard_negative: bool
     reviewed_at: str
+
+
+class AuthStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auth_required: bool
+    authenticated: bool
+
+
+class OperatorLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pin: str = Field(min_length=1, max_length=64)
+
+
+class SimulatePairResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    baseline_mission_id: str
+    mission_id: str
+    status: str
+    message: str
+
+
+class DeleteSimulationsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deleted_count: int
+
+
+class DeleteMissionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str
+    mission_id: str

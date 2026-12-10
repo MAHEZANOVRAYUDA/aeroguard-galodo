@@ -5,24 +5,43 @@
 @layer base {
   :root {
     --surface-canvas: #f8fafc;
+    --surface-canvas: oklch(0.984 0.003 247.858);
     --surface-panel: #ffffff;
+    --surface-panel: oklch(1 0 0);
     --border-subtle: #cbd5e1;
+    --border-subtle: oklch(0.869 0.022 252.894);
     --text-primary: #0f172a;
+    --text-primary: oklch(0.208 0.042 265.755);
     --text-secondary: #475569;
+    --text-secondary: oklch(0.446 0.043 257.281);
+    --accent-focus: #14b8a6;
+    --accent-focus: oklch(0.704 0.14 182.503);
   }
 
   .dark {
     --surface-canvas: #0b1220;
+    --surface-canvas: oklch(0.176 0.032 262.8);
     --surface-panel: #111b2e;
+    --surface-panel: oklch(0.218 0.038 261.2);
     --border-subtle: #1e2d45;
+    --border-subtle: oklch(0.296 0.045 258.5);
     --text-primary: #f8fafc;
+    --text-primary: oklch(0.984 0.003 247.858);
     --text-secondary: #94a3b8;
+    --text-secondary: oklch(0.704 0.04 256.788);
+    --accent-focus: #2dd4bf;
+    --accent-focus: oklch(0.777 0.152 181.912);
   }
 
   body {
     background-color: var(--surface-canvas);
     color: var(--text-primary);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-focus);
+    outline-offset: 2px;
   }
 }
 
@@ -34,4 +53,43 @@
   box-shadow:
     0 1px 2px -1px rgba(15, 23, 42, 0.08),
     0 3px 6px -2px rgba(15, 23, 42, 0.06);
+}
+
+@keyframes modal-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-backdrop-enter {
+  animation: modal-backdrop-in 150ms ease-out both;
+}
+
+.modal-panel-enter {
+  animation: modal-panel-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

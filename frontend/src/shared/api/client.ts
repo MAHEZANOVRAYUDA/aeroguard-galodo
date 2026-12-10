@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type {
   BasemapInfo,
   GeoJsonFeatureCollection,
@@ -8,6 +9,14 @@ import type {
   SimulateIngestResponse,
   SystemHealth,
 } from "../../entities/mission/types";
+import {
+  AuthStatusSchema,
+  BasemapInfoSchema,
+  GeoJsonFeatureCollectionSchema,
+  MissionListResponseSchema,
+  SimulateIngestResponseSchema,
+  SystemHealthSchema,
+} from "./schemas";
 
 export class ApiProblemClientError extends Error {
   public readonly problem: ProblemDetail;
@@ -40,10 +49,15 @@ async function parseErrorProblem(response: Response, url: string): Promise<Probl
   }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  schema?: z.ZodType<unknown>
+): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, {
+      credentials: "same-origin",
       ...init,
       headers: {
         Accept: "application/json",
@@ -69,7 +83,21 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     throw new ApiProblemClientError(await parseErrorProblem(response, url));
   }
 
-  return (await response.json()) as T;
+  const json: unknown = await response.json();
+  if (schema) {
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiProblemClientError({
+        type: "https://aeroguard.local/problems/invalid-api-payload",
+        title: "Skema Respons API Tidak Valid",
+        status: 502,
+        detail: `Respons dari ${url} tidak sesuai kontrak data (${parsed.error.issues[0]?.message ?? "invalid shape"}).`,
+        instance: url,
+      });
+    }
+    return parsed.data as T;
+  }
+  return json as T;
 }
 
 export interface SyncQueueItem {
@@ -87,9 +115,39 @@ export interface SyncQueueListResponse {
   items: SyncQueueItem[];
 }
 
+export interface AuthStatus {
+  auth_required: boolean;
+  authenticated: boolean;
+}
+
 export const apiClient = {
+  getAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {
+    return requestJson<AuthStatus>("/api/v1/auth/status", { signal }, AuthStatusSchema);
+  },
+
+  loginOperator(pin: string): Promise<AuthStatus> {
+    return requestJson<AuthStatus>(
+      "/api/v1/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ pin }),
+      },
+      AuthStatusSchema
+    );
+  },
+
+  logoutOperator(): Promise<AuthStatus> {
+    return requestJson<AuthStatus>(
+      "/api/v1/auth/logout",
+      {
+        method: "POST",
+      },
+      AuthStatusSchema
+    );
+  },
+
   getSystemHealth(signal?: AbortSignal): Promise<SystemHealth> {
-    return requestJson<SystemHealth>("/api/v1/system/health", { signal });
+    return requestJson<SystemHealth>("/api/v1/system/health", { signal }, SystemHealthSchema);
   },
 
   getSyncQueue(limit = 20, signal?: AbortSignal): Promise<SyncQueueListResponse> {
@@ -97,13 +155,18 @@ export const apiClient = {
   },
 
   listMissions(limit = 50, signal?: AbortSignal): Promise<MissionListResponse> {
-    return requestJson<MissionListResponse>(`/api/v1/missions?limit=${limit}`, { signal });
+    return requestJson<MissionListResponse>(
+      `/api/v1/missions?limit=${limit}`,
+      { signal },
+      MissionListResponseSchema
+    );
   },
 
   getMissionGeoJson(missionId: string, signal?: AbortSignal): Promise<GeoJsonFeatureCollection> {
     return requestJson<GeoJsonFeatureCollection>(
       `/api/v1/missions/${encodeURIComponent(missionId)}/geojson`,
-      { signal }
+      { signal },
+      GeoJsonFeatureCollectionSchema
     );
   },
 
@@ -115,11 +178,14 @@ export const apiClient = {
   },
 
   getBasemapInfo(signal?: AbortSignal): Promise<BasemapInfo> {
-    return requestJson<BasemapInfo>("/api/v1/gis/basemap-info", { signal });
+    return requestJson<BasemapInfo>("/api/v1/gis/basemap-info", { signal }, BasemapInfoSchema);
   },
 
   getOfflineRoads(signal?: AbortSignal): Promise<GeoJSON.FeatureCollection> {
-    return requestJson<GeoJSON.FeatureCollection>("/api/v1/gis/roads", { signal });
+    return requestJson<GeoJSON.FeatureCollection>("/api/v1/gis/roads", {
+      signal,
+      cache: "no-cache",
+    });
   },
 
   simulateIngest(
@@ -127,31 +193,115 @@ export const apiClient = {
     durationSec = 4,
     scenario: "galodo_event" | "baseline" = "galodo_event"
   ): Promise<SimulateIngestResponse> {
-    return requestJson<SimulateIngestResponse>("/api/v1/missions/simulate-ingest", {
-      method: "POST",
-      body: JSON.stringify({
-        location_name: locationName,
-        duration_sec: durationSec,
-        fps: 5,
-        scenario,
-      }),
-    });
+    return requestJson<SimulateIngestResponse>(
+      "/api/v1/missions/simulate-ingest",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          location_name: locationName,
+          duration_sec: durationSec,
+          fps: 5,
+          scenario,
+        }),
+      },
+      SimulateIngestResponseSchema
+    );
   },
 
   async uploadMission(
     videoFile: File,
     srtFile: File,
-    locationName: string
+    locationName: string,
+    onProgress?: (percent: number) => void
   ): Promise<SimulateIngestResponse> {
     const form = new FormData();
     form.append("video", videoFile);
     form.append("srt", srtFile);
     form.append("location_name", locationName);
 
+    if (onProgress && typeof XMLHttpRequest !== "undefined") {
+      return new Promise<SimulateIngestResponse>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", "/api/v1/missions/upload");
+        xhr.withCredentials = true;
+        xhr.timeout = 180_000;
+        xhr.setRequestHeader("Accept", "application/json");
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+        xhr.ontimeout = () => {
+          reject(
+            new ApiProblemClientError({
+              type: "https://aeroguard.local/problems/upload-timeout",
+              title: "Unggahan Melebihi Batas Waktu",
+              status: 504,
+              detail: "Pengunggahan video melebihi 3 menit. Periksa koneksi Wi-Fi Posko dan coba lagi.",
+              instance: "/api/v1/missions/upload",
+            })
+          );
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              resolve(JSON.parse(xhr.responseText) as SimulateIngestResponse);
+            } catch {
+              reject(
+                new ApiProblemClientError({
+                  type: "about:blank",
+                  title: "Respons Tidak Valid",
+                  status: 500,
+                  detail: "Server mengembalikan format respons yang tidak dapat dibaca.",
+                  instance: "/api/v1/missions/upload",
+                })
+              );
+            }
+          } else {
+            try {
+              const parsed = JSON.parse(xhr.responseText) as Partial<ProblemDetail>;
+              reject(
+                new ApiProblemClientError({
+                  type: parsed.type ?? "about:blank",
+                  title: parsed.title ?? `HTTP ${xhr.status}`,
+                  status: parsed.status ?? xhr.status,
+                  detail: parsed.detail ?? "Gagal memproses video drone yang diunggah.",
+                  instance: parsed.instance ?? "/api/v1/missions/upload",
+                })
+              );
+            } catch {
+              reject(
+                new ApiProblemClientError({
+                  type: "about:blank",
+                  title: `HTTP ${xhr.status}`,
+                  status: xhr.status,
+                  detail: "Gagal memproses video drone yang diunggah.",
+                  instance: "/api/v1/missions/upload",
+                })
+              );
+            }
+          }
+        };
+        xhr.onerror = () => {
+          reject(
+            new ApiProblemClientError({
+              type: "https://aeroguard.local/problems/network-unreachable",
+              title: "Gagal Mengunggah Video Drone",
+              status: 503,
+              detail: "Tidak dapat terhubung ke server lokal saat mengunggah rekaman drone.",
+              instance: "/api/v1/missions/upload",
+            })
+          );
+        };
+        xhr.send(form);
+      });
+    }
+
     let response: Response;
     try {
       response = await fetch("/api/v1/missions/upload", {
         method: "POST",
+        credentials: "same-origin",
         body: form,
       });
     } catch {
@@ -174,6 +324,12 @@ export const apiClient = {
       `/api/v1/missions/${encodeURIComponent(missionId)}`,
       { method: "DELETE" }
     );
+  },
+
+  deleteAllSimulations(): Promise<{ deleted_count: number }> {
+    return requestJson<{ deleted_count: number }>("/api/v1/missions/simulations", {
+      method: "DELETE",
+    });
   },
 
   getMissionVideoUrl(missionId: string): string {
@@ -225,10 +381,14 @@ export const apiClient = {
     return `/api/v1/missions/${encodeURIComponent(missionId)}/active-learning.zip`;
   },
 
+  getMetricsCsvUrl(missionId: string): string {
+    return `/api/v1/missions/${encodeURIComponent(missionId)}/metrics.csv`;
+  },
+
   async downloadBinaryFile(url: string, fallbackFilename: string): Promise<void> {
     let response: Response;
     try {
-      response = await fetch(url);
+      response = await fetch(url, { credentials: "same-origin" });
     } catch {
       throw new ApiProblemClientError({
         type: "https://aeroguard.local/problems/network-unreachable",

@@ -1,18 +1,10 @@
 import { useMemo, useState } from "react";
 import {
-  HAZARD_CLASSES,
   HAZARD_COLOR_MAP,
   type GeoJsonFeature,
   type ReviewStatus,
 } from "../../entities/mission/types";
-
-const LABEL_BY_CLASS: Record<string, string> = Object.fromEntries(
-  HAZARD_CLASSES.map((c) => [c.key, c.shortLabel])
-);
-
-function formatArea(areaM2: number): string {
-  return `${areaM2.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m²`;
-}
+import { formatArea, SHORT_LABEL_BY_CLASS as LABEL_BY_CLASS } from "../../shared/lib/formatters";
 
 type StatusFilter = "all" | ReviewStatus;
 
@@ -61,7 +53,7 @@ export function PriorityFindingsList({
       <div
         role="group"
         aria-label="Filter status verifikasi temuan"
-        className="mb-2.5 flex flex-wrap gap-1 text-[11px]"
+        className="mb-2.5 flex flex-wrap gap-1.5 text-xs"
       >
         {(
           [
@@ -75,10 +67,10 @@ export function PriorityFindingsList({
             key={tab.id}
             type="button"
             onClick={() => setStatusFilter(tab.id)}
-            className={`rounded-md px-2 py-1 font-medium transition ${
+            className={`min-h-[36px] rounded-md px-2.5 py-1 font-medium transition ${
               statusFilter === tab.id
                 ? "bg-tealaction text-white"
-                : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-posko-border dark:bg-posko-bg dark:text-slate-300 dark:hover:bg-slate-800"
+                : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-posko-border dark:bg-posko-bg dark:text-slate-300 dark:hover:bg-slate-800"
             }`}
           >
             {tab.label}
@@ -140,14 +132,14 @@ export function PriorityFindingsList({
                     </div>
                     <p
                       title={roadTitle}
-                      className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400"
+                      className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-400"
                     >
                       {roadTitle}
                     </p>
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
                     <div className="font-semibold">{formatArea(feat.properties.area_m2)}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="text-xs text-slate-600 dark:text-slate-400">
                       {(feat.properties.confidence_cal * 100).toFixed(0)}%
                     </div>
                   </div>

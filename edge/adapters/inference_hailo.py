@@ -155,9 +155,21 @@ class HailoInferenceEngine(BaseInferenceEngine):
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         logits = np.asarray(raw_outputs[self._output_vstream_info.name], dtype=np.float32)
-        # Convert NHWC -> NCHW if needed
-        if logits.ndim == 4 and logits.shape[-1] == self._manifest.num_classes:
-            logits = np.transpose(logits, (0, 3, 1, 2))
+        num_cls = self._manifest.num_classes
+        if logits.ndim == 3:
+            if logits.shape[-1] == num_cls:
+                logits = np.transpose(logits, (2, 0, 1))[np.newaxis, ...]
+            elif logits.shape[0] == num_cls:
+                logits = logits[np.newaxis, ...]
+            else:
+                raise ValueError(f"Unexpected 3D Hailo logits shape {logits.shape} for {num_cls} classes")
+        elif logits.ndim == 4:
+            if logits.shape[-1] == num_cls and logits.shape[1] != num_cls:
+                logits = np.transpose(logits, (0, 3, 1, 2))
+            elif logits.shape[1] != num_cls:
+                raise ValueError(f"Unexpected 4D Hailo logits shape {logits.shape} for {num_cls} classes")
+        else:
+            raise ValueError(f"Expected 3D or 4D Hailo logits, got shape {logits.shape}")
 
         probs = softmax_temperature_calibrated(logits, temperature=self._manifest.temperature)
         class_small = np.argmax(probs[0], axis=0).astype(np.uint8)

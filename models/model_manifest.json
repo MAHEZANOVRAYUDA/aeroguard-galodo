@@ -5,6 +5,7 @@
   "input_height": 512,
   "input_layout": "NCHW",
   "num_classes": 6,
+  "enable_clahe": true,
   "temperature": 1.25,
   "confidence_threshold": 0.35,
   "mean": [0.485, 0.456, 0.406],

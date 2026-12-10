@@ -365,3 +365,65 @@ class TestOsmRoadIntersectionAndGeoJson:
         assert "hazard_class" in first_feat["properties"]
         assert "area_m2" in first_feat["properties"]
         assert "intersects_road" in first_feat["properties"]
+
+    def test_osm_road_adapter_prioritizes_trunk_over_residential_and_ignores_footway(
+        self, tmp_path: Path
+    ) -> None:
+        roads_file = tmp_path / "priority_roads.geojson"
+        roads_file.write_text(
+            json.dumps(
+                {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "properties": {"highway": "footway", "name": "Setapak Sawah"},
+                            "geometry": {
+                                "type": "LineString",
+                                "coordinates": [
+                                    [LEMBAH_ANAI_LON - 0.001, LEMBAH_ANAI_LAT],
+                                    [LEMBAH_ANAI_LON + 0.001, LEMBAH_ANAI_LAT],
+                                ],
+                            },
+                        },
+                        {
+                            "type": "Feature",
+                            "properties": {"highway": "residential", "name": "Gang Kecil"},
+                            "geometry": {
+                                "type": "LineString",
+                                "coordinates": [
+                                    [LEMBAH_ANAI_LON - 0.001, LEMBAH_ANAI_LAT],
+                                    [LEMBAH_ANAI_LON + 0.001, LEMBAH_ANAI_LAT],
+                                ],
+                            },
+                        },
+                        {
+                            "type": "Feature",
+                            "properties": {
+                                "highway": "trunk",
+                                "name": "Jl. Lintas Padang - Bukittinggi",
+                            },
+                            "geometry": {
+                                "type": "LineString",
+                                "coordinates": [
+                                    [LEMBAH_ANAI_LON - 0.001, LEMBAH_ANAI_LAT],
+                                    [LEMBAH_ANAI_LON + 0.001, LEMBAH_ANAI_LAT],
+                                ],
+                            },
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        adapter = OsmRoadNetworkAdapter(roads_file)
+        ring = [
+            (LEMBAH_ANAI_LON - 0.0001, LEMBAH_ANAI_LAT - 0.0001),
+            (LEMBAH_ANAI_LON + 0.0001, LEMBAH_ANAI_LAT - 0.0001),
+            (LEMBAH_ANAI_LON + 0.0001, LEMBAH_ANAI_LAT + 0.0001),
+            (LEMBAH_ANAI_LON - 0.0001, LEMBAH_ANAI_LAT + 0.0001),
+            (LEMBAH_ANAI_LON - 0.0001, LEMBAH_ANAI_LAT - 0.0001),
+        ]
+        hit, name = adapter.find_intersecting_road(ring)
+        assert hit is True
+        assert name == "Jl. Lintas Padang - Bukittinggi"

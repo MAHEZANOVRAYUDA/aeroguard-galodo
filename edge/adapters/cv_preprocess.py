@@ -175,14 +175,20 @@ class CvPreprocessor:
 
     def preprocess(self, bgr_frame: np.ndarray) -> np.ndarray:
         """Run full Layer 1 preprocessing: undistort -> CLAHE-LAB (optional) -> RGB."""
+        _, rgb = self.preprocess_with_undistort(bgr_frame)
+        return rgb
+
+    def preprocess_with_undistort(self, bgr_frame: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return (undistorted_bgr, preprocessed_rgb) so overlays/masks share the exact same geometry."""
         undistorted = self.undistort(bgr_frame)
-        return apply_clahe_lab(
+        rgb = apply_clahe_lab(
             undistorted,
             enable_clahe=self._enable_clahe,
             clip_limit=self._clip_limit,
             tile_grid_size=self._tile_grid_size,
             clahe=self._clahe,
         )
+        return undistorted, rgb
 
 
 def _is_step_eligible(
@@ -267,7 +273,8 @@ def extract_keyframes_from_video(
     selected: list[ExtractedKeyframe] = []
     last_selected_telemetry: SrtTelemetryPoint | None = None
     last_selected_ts: float | None = None
-    blurry_window: list[FrameCandidate] = []
+    blurry_window_start_ts: float | None = None
+    best_blurry: FrameCandidate | None = None
 
     frame_idx = 0
     try:
@@ -297,62 +304,65 @@ def extract_keyframes_from_video(
 
             blur_score = compute_blur_score(bgr_frame)
             if blur_score >= blur_threshold:
-                rgb_frame = preprocessor.preprocess(bgr_frame)
+                undistorted_bgr, rgb_frame = preprocessor.preprocess_with_undistort(bgr_frame)
                 selected.append(
                     ExtractedKeyframe(
                         frame_index=frame_idx,
                         timestamp_sec=timestamp_sec,
                         telemetry=telemetry,
                         blur_score=blur_score,
-                        raw_bgr_frame=bgr_frame,
+                        raw_bgr_frame=undistorted_bgr,
                         rgb_frame=rgb_frame,
                     )
                 )
                 last_selected_telemetry = telemetry
                 last_selected_ts = timestamp_sec
-                blurry_window.clear()
+                blurry_window_start_ts = None
+                best_blurry = None
             else:
-                blurry_window.append(
-                    FrameCandidate(
+                if blurry_window_start_ts is None:
+                    blurry_window_start_ts = timestamp_sec
+                if best_blurry is None or blur_score > best_blurry.blur_score:
+                    best_blurry = FrameCandidate(
                         frame_index=frame_idx,
                         timestamp_sec=timestamp_sec,
                         bgr_frame=bgr_frame,
                         telemetry=telemetry,
                         blur_score=blur_score,
                     )
-                )
-                window_span = blurry_window[-1].timestamp_sec - blurry_window[0].timestamp_sec
-                if window_span >= blur_fallback_window_sec:
-                    best = max(blurry_window, key=lambda c: c.blur_score)
-                    rgb_frame = preprocessor.preprocess(best.bgr_frame)
+                window_span = timestamp_sec - blurry_window_start_ts
+                if window_span >= blur_fallback_window_sec and best_blurry is not None:
+                    undistorted_bgr, rgb_frame = preprocessor.preprocess_with_undistort(
+                        best_blurry.bgr_frame
+                    )
                     selected.append(
                         ExtractedKeyframe(
-                            frame_index=best.frame_index,
-                            timestamp_sec=best.timestamp_sec,
-                            telemetry=best.telemetry,
-                            blur_score=best.blur_score,
-                            raw_bgr_frame=best.bgr_frame,
+                            frame_index=best_blurry.frame_index,
+                            timestamp_sec=best_blurry.timestamp_sec,
+                            telemetry=best_blurry.telemetry,
+                            blur_score=best_blurry.blur_score,
+                            raw_bgr_frame=undistorted_bgr,
                             rgb_frame=rgb_frame,
                         )
                     )
-                    last_selected_telemetry = best.telemetry
-                    last_selected_ts = best.timestamp_sec
-                    blurry_window.clear()
+                    last_selected_telemetry = best_blurry.telemetry
+                    last_selected_ts = best_blurry.timestamp_sec
+                    blurry_window_start_ts = None
+                    best_blurry = None
 
             frame_idx += 1
     finally:
         cap.release()
 
-    if blurry_window and not selected:
-        best = max(blurry_window, key=lambda c: c.blur_score)
-        rgb_frame = preprocessor.preprocess(best.bgr_frame)
+    if best_blurry is not None and not selected:
+        undistorted_bgr, rgb_frame = preprocessor.preprocess_with_undistort(best_blurry.bgr_frame)
         selected.append(
             ExtractedKeyframe(
-                frame_index=best.frame_index,
-                timestamp_sec=best.timestamp_sec,
-                telemetry=best.telemetry,
-                blur_score=best.blur_score,
-                raw_bgr_frame=best.bgr_frame,
+                frame_index=best_blurry.frame_index,
+                timestamp_sec=best_blurry.timestamp_sec,
+                telemetry=best_blurry.telemetry,
+                blur_score=best_blurry.blur_score,
+                raw_bgr_frame=undistorted_bgr,
                 rgb_frame=rgb_frame,
             )
         )

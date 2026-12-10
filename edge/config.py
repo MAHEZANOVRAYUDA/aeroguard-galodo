@@ -51,6 +51,9 @@ class EdgeSettings(BaseSettings):
     remote_sync_url: str | None = None
     max_sync_payload_bytes: int = Field(default=51_200, ge=1024, le=51_200)
 
+    # Optional field operator PIN (empty = open local demo mode; set on RPi 5 AP for OWASP protection)
+    operator_pin: str = ""
+
     @field_validator("remote_sync_url", mode="before")
     @classmethod
     def _normalize_remote_sync_url(cls, value: Any) -> str | None:

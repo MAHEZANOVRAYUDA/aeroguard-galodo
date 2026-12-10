@@ -3,14 +3,31 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hmac
+import json
 from pathlib import Path
 from typing import Literal
 
 import psutil
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 
-from backend.app.dependencies import get_repo, get_settings, get_sync_queue
+from backend.app.dependencies import (
+    OPERATOR_COOKIE_NAME,
+    check_login_rate_limit,
+    compute_operator_cookie_value,
+    get_repo,
+    get_settings,
+    get_sync_queue,
+    is_operator_authenticated,
+    record_failed_login,
+    require_operator,
+    reset_login_rate_limit,
+    revoke_operator_token,
+)
 from backend.app.schemas import (
+    ApiProblemError,
+    AuthStatusResponse,
+    OperatorLoginRequest,
     SyncQueueItemResponse,
     SyncQueueListResponse,
     SyncQueueSummary,
@@ -97,11 +114,36 @@ def get_system_health(
     if settings.inference_backend != "mock" and not settings.model_path.exists():
         status = "DEGRADED"
 
+    model_size_bytes = settings.model_path.stat().st_size if settings.model_path.exists() else 0
+    is_mvp_stub = settings.inference_backend != "mock" and (0 < model_size_bytes < 10_240)
+    model_version = "unknown"
+    temperature = 1.0
+    if settings.model_manifest_path.exists():
+        try:
+            mf = json.loads(settings.model_manifest_path.read_text(encoding="utf-8"))
+            model_version = str(mf.get("model_version", "unknown"))
+            temperature = float(mf.get("temperature", 1.0))
+        except Exception:
+            pass
+
+    camera_calibrated = False
+    if settings.camera_intrinsics_path.exists():
+        try:
+            ci = json.loads(settings.camera_intrinsics_path.read_text(encoding="utf-8"))
+            camera_calibrated = bool(ci.get("is_calibrated", False))
+        except Exception:
+            pass
+
     return SystemHealthResponse(
         status=status,
         app_env=settings.app_env,
         inference_backend=settings.inference_backend,
         model_path=str(settings.model_path),
+        model_version=model_version,
+        model_size_bytes=model_size_bytes,
+        is_mvp_stub=is_mvp_stub,
+        temperature=temperature,
+        camera_calibrated=camera_calibrated,
         telemetry=telemetry,
         sync_queue=SyncQueueSummary(
             pending=counts["pending"],
@@ -113,7 +155,7 @@ def get_system_health(
     )
 
 
-@router.get("/sync/queue", response_model=SyncQueueListResponse)
+@router.get("/sync/queue", response_model=SyncQueueListResponse, dependencies=[Depends(require_operator)])
 def get_sync_queue_items(
     sync_queue: SyncQueuePort = Depends(get_sync_queue),
     status: Literal["pending", "sent", "failed"] | None = Query(default=None),
@@ -134,3 +176,63 @@ def get_sync_queue_items(
         for row in rows
     ]
     return SyncQueueListResponse(total=total, items=items)
+
+
+@router.get("/auth/status", response_model=AuthStatusResponse)
+def get_auth_status(
+    request: Request,
+    settings: EdgeSettings = Depends(get_settings),
+) -> AuthStatusResponse:
+    required = bool(settings.operator_pin.strip())
+    return AuthStatusResponse(
+        auth_required=required,
+        authenticated=is_operator_authenticated(request, settings),
+    )
+
+
+@router.post("/auth/login", response_model=AuthStatusResponse)
+def login_operator(
+    request: Request,
+    response: Response,
+    payload: OperatorLoginRequest,
+    settings: EdgeSettings = Depends(get_settings),
+) -> AuthStatusResponse:
+    pin = settings.operator_pin.strip()
+    if not pin:
+        return AuthStatusResponse(auth_required=False, authenticated=True)
+    client_host = request.client.host if request.client else "unknown"
+    client_key = f"{id(request.app)}:{client_host}"
+    check_login_rate_limit(client_key)
+    if not hmac.compare_digest(payload.pin.strip(), pin):
+        record_failed_login(client_key)
+        raise ApiProblemError(
+            status=401,
+            title="PIN Operator Salah",
+            detail="PIN yang dimasukkan tidak cocok dengan konfigurasi posko.",
+            problem_type="https://aeroguard.local/problems/invalid-operator-pin",
+        )
+    reset_login_rate_limit(client_key)
+    token = compute_operator_cookie_value(pin)
+    response.set_cookie(
+        key=OPERATOR_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="strict",
+        max_age=12 * 3600,
+        path="/",
+    )
+    return AuthStatusResponse(auth_required=True, authenticated=True)
+
+
+@router.post("/auth/logout", response_model=AuthStatusResponse)
+def logout_operator(
+    request: Request,
+    response: Response,
+    settings: EdgeSettings = Depends(get_settings),
+) -> AuthStatusResponse:
+    token = request.cookies.get(OPERATOR_COOKIE_NAME, "")
+    revoke_operator_token(token)
+    response.delete_cookie(key=OPERATOR_COOKIE_NAME, path="/", samesite="strict")
+    required = bool(settings.operator_pin.strip())
+    return AuthStatusResponse(auth_required=required, authenticated=not required)

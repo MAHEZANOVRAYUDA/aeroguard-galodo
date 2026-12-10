@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +29,7 @@ from edge.ports.storage_port import (
 )
 
 DEFAULT_MAX_PAYLOAD_BYTES = 51_200  # 50 KB strict edge field budget
+SCHEMA_VERSION = 1
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS missions (
@@ -178,13 +179,16 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
             conn.executescript(SCHEMA_SQL)
-            # Safe idempotent migration for pre-existing databases lacking mask_img_path
-            cols = {
-                row["name"]
-                for row in conn.execute("PRAGMA table_info(keyframes)").fetchall()
-            }
-            if "mask_img_path" not in cols:
-                conn.execute("ALTER TABLE keyframes ADD COLUMN mask_img_path TEXT NULL;")
+            current_version = int(conn.execute("PRAGMA user_version;").fetchone()[0])
+            if current_version < 1:
+                # Safe idempotent migration v0 -> v1 for pre-existing databases lacking mask_img_path
+                cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(keyframes)").fetchall()
+                }
+                if "mask_img_path" not in cols:
+                    conn.execute("ALTER TABLE keyframes ADD COLUMN mask_img_path TEXT NULL;")
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
     # --- Mission operations ---
 
@@ -277,6 +281,38 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
                 ).fetchall()
         return [self._row_to_mission(row) for row in rows]
 
+    def list_missions_with_media(
+        self,
+        status: MissionStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[tuple[Mission, str | None]]:
+        with self._connect(readonly=True) as conn:
+            if status is not None:
+                rows = conn.execute(
+                    """
+                    SELECT m.*,
+                           (SELECT mf.video_path FROM media_files mf WHERE mf.mission_id = m.mission_id LIMIT 1) AS media_video_path
+                    FROM missions m
+                    WHERE m.status = ?
+                    ORDER BY m.ingested_at DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    (status, limit, offset),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT m.*,
+                           (SELECT mf.video_path FROM media_files mf WHERE mf.mission_id = m.mission_id LIMIT 1) AS media_video_path
+                    FROM missions m
+                    ORDER BY m.ingested_at DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    (limit, offset),
+                ).fetchall()
+        return [(self._row_to_mission(row), row["media_video_path"]) for row in rows]
+
     def count_missions(self, status: MissionStatus | None = None) -> int:
         with self._connect(readonly=True) as conn:
             if status is not None:
@@ -312,7 +348,7 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
             )
 
     def exists_media_by_sha256(self, sha256: str) -> bool:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             row = conn.execute(
                 "SELECT 1 FROM media_files WHERE sha256 = ? LIMIT 1",
                 (sha256,),
@@ -349,6 +385,14 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
             conn.execute(
                 "UPDATE missions SET baseline_mission_id = NULL WHERE baseline_mission_id = ?",
                 (mission_id,),
+            )
+            conn.execute(
+                """
+                DELETE FROM sync_queue
+                WHERE status IN ('pending', 'failed')
+                  AND payload_json LIKE ?
+                """,
+                (f'%"mission_id":"{mission_id}"%',),
             )
             conn.execute("DELETE FROM missions WHERE mission_id = ?", (mission_id,))
         return True
@@ -460,50 +504,60 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
         return [dict(row) for row in rows]
 
     def save_operator_review(self, review: OperatorReview) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO operator_reviews (
-                    review_id, poly_id, verdict, corrected_class,
-                    operator_note, is_hard_negative, reviewed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    review.review_id,
-                    review.poly_id,
-                    review.verdict,
-                    review.corrected_class,
-                    review.operator_note,
-                    int(review.is_hard_negative),
-                    review.reviewed_at,
-                ),
-            )
-            if review.corrected_class is not None:
-                conn.execute(
-                    """
-                    UPDATE spatial_polygons
-                    SET review_status = ?, hazard_class = ?
-                    WHERE poly_id = ?
-                    """,
-                    (review.verdict, review.corrected_class, review.poly_id),
-                )
-            else:
-                conn.execute(
-                    """
-                    UPDATE spatial_polygons
-                    SET review_status = ?
-                    WHERE poly_id = ?
-                    """,
-                    (review.verdict, review.poly_id),
-                )
+        self.save_operator_reviews_batch([review])
 
-            # Recalculate mission aggregate KPIs excluding rejected false positives
-            m_row = conn.execute(
-                "SELECT mission_id FROM spatial_polygons WHERE poly_id = ?",
-                (review.poly_id,),
-            ).fetchone()
-            if m_row is not None:
-                self._recalculate_mission_kpis_in_tx(conn, str(m_row["mission_id"]))
+    def save_operator_reviews_batch(self, reviews: Sequence[OperatorReview]) -> None:
+        if not reviews:
+            return
+        with self._connect() as conn:
+            affected_missions: set[str] = set()
+            for review in reviews:
+                conn.execute(
+                    """
+                    INSERT INTO operator_reviews (
+                        review_id, poly_id, verdict, corrected_class,
+                        operator_note, is_hard_negative, reviewed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        review.review_id,
+                        review.poly_id,
+                        review.verdict,
+                        review.corrected_class,
+                        review.operator_note,
+                        int(review.is_hard_negative),
+                        review.reviewed_at,
+                    ),
+                )
+                if review.corrected_class is not None:
+                    conn.execute(
+                        """
+                        UPDATE spatial_polygons
+                        SET review_status = ?, hazard_class = ?
+                        WHERE poly_id = ?
+                        """,
+                        (review.verdict, review.corrected_class, review.poly_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE spatial_polygons
+                        SET review_status = ?
+                        WHERE poly_id = ?
+                        """,
+                        (review.verdict, review.poly_id),
+                    )
+
+                m_row = conn.execute(
+                    "SELECT mission_id FROM spatial_polygons WHERE poly_id = ?",
+                    (review.poly_id,),
+                ).fetchone()
+                if m_row is not None:
+                    affected_missions.add(str(m_row["mission_id"]))
+
+            # Recalculate mission aggregate KPIs ONCE per affected mission
+            for mission_id in affected_missions:
+                self._recalculate_mission_kpis_in_tx(conn, mission_id)
 
     def _recalculate_mission_kpis_in_tx(
         self, conn: sqlite3.Connection, mission_id: str
@@ -569,7 +623,7 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
             return int(cursor.lastrowid)
 
     def get_latest_telemetry(self) -> SystemTelemetry | None:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             row = conn.execute(
                 "SELECT * FROM system_telemetry ORDER BY id DESC LIMIT 1"
             ).fetchone()
@@ -626,7 +680,7 @@ class SqliteRepository(MissionRepository, SyncQueuePort):
         limit: int = 50,
         include_failed: bool = False,
     ) -> list[SyncQueueItem]:
-        with self._connect() as conn:
+        with self._connect(readonly=True) as conn:
             if include_failed:
                 rows = conn.execute(
                     """

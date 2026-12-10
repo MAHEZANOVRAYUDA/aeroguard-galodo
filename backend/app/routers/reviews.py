@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import io
 import json
+import re
+import tempfile
 import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
-from backend.app.dependencies import get_repo
+from backend.app.dependencies import get_repo, get_settings, require_operator
+from edge.config import EdgeSettings
 from backend.app.schemas import (
     ApiProblemError,
     PolygonReviewRequest,
@@ -21,7 +24,7 @@ from backend.app.schemas import (
 from edge.domain.entities import OperatorReview
 from edge.ports.storage_port import MissionRepository
 
-router = APIRouter(prefix="/api/v1", tags=["reviews"])
+router = APIRouter(prefix="/api/v1", tags=["reviews"], dependencies=[Depends(require_operator)])
 
 
 @router.post("/polygons/{poly_id}/review", response_model=PolygonReviewResponse)
@@ -29,6 +32,7 @@ def submit_polygon_review(
     poly_id: str,
     payload: PolygonReviewRequest,
     repo: MissionRepository = Depends(get_repo),
+    _operator: None = Depends(require_operator),
 ) -> PolygonReviewResponse:
     poly = repo.get_polygon(poly_id)
     if poly is None:
@@ -54,24 +58,31 @@ def submit_polygon_review(
         is_hard_negative=is_hard_neg,
         reviewed_at=reviewed_at,
     )
-    repo.save_operator_review(review)
 
-    # Apply the same operator decision to sibling overlapping polygons in a consolidated zone
+    batch_reviews: list[OperatorReview] = [review]
+    seen_ids: set[str] = {poly_id}
+
+    # Apply the same operator decision atomically to sibling overlapping polygons in the SAME mission
     for rel_id in payload.related_poly_ids:
-        if not rel_id or rel_id == poly_id:
+        if not rel_id or rel_id in seen_ids:
             continue
-        if repo.get_polygon(rel_id) is None:
+        rel_poly = repo.get_polygon(rel_id)
+        if rel_poly is None or rel_poly.mission_id != poly.mission_id:
             continue
-        rel_review = OperatorReview(
-            review_id=f"REV-{uuid.uuid4().hex[:10].upper()}",
-            poly_id=rel_id,
-            verdict=payload.verdict,
-            corrected_class=payload.corrected_class,
-            operator_note=payload.operator_note,
-            is_hard_negative=is_hard_neg,
-            reviewed_at=reviewed_at,
+        seen_ids.add(rel_id)
+        batch_reviews.append(
+            OperatorReview(
+                review_id=f"REV-{uuid.uuid4().hex[:10].upper()}",
+                poly_id=rel_id,
+                verdict=payload.verdict,
+                corrected_class=payload.corrected_class,
+                operator_note=payload.operator_note,
+                is_hard_negative=is_hard_neg,
+                reviewed_at=reviewed_at,
+            )
         )
-        repo.save_operator_review(rel_review)
+
+    repo.save_operator_reviews_batch(batch_reviews)
 
     updated_class = payload.corrected_class or poly.hazard_class
     return PolygonReviewResponse(
@@ -88,7 +99,8 @@ def submit_polygon_review(
 def export_active_learning_zip(
     mission_id: str,
     repo: MissionRepository = Depends(get_repo),
-) -> Response:
+    settings: EdgeSettings = Depends(get_settings),
+) -> StreamingResponse:
     mission = repo.get_mission(mission_id)
     if mission is None:
         raise ApiProblemError(
@@ -99,24 +111,35 @@ def export_active_learning_zip(
         )
 
     reviews = repo.list_reviews_by_mission(mission_id)
-    buf = io.BytesIO()
+    storage_root = settings.storage_dir.resolve()
+    spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     metadata_records = []
     label_studio_tasks = []
     added_files: set[str] = set()
 
-    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+    def _safe_storage_file(raw: str | None) -> Path | None:
+        if not raw:
+            return None
+        candidate = Path(raw).resolve()
+        if not candidate.is_relative_to(storage_root):
+            return None
+        if candidate.exists() and candidate.is_file():
+            return candidate
+        return None
+
+    with zipfile.ZipFile(spool, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for rev in reviews:
-            raw_path = Path(rev["raw_img_path"]) if rev.get("raw_img_path") else None
+            raw_path = _safe_storage_file(rev.get("raw_img_path"))
             arc_img = None
-            if raw_path is not None and raw_path.exists() and raw_path.is_file():
+            if raw_path is not None:
                 arc_img = f"images/{raw_path.name}"
                 if arc_img not in added_files:
                     zf.write(raw_path, arcname=arc_img)
                     added_files.add(arc_img)
 
-            mask_path = Path(rev["mask_img_path"]) if rev.get("mask_img_path") else None
+            mask_path = _safe_storage_file(rev.get("mask_img_path"))
             arc_mask = None
-            if mask_path is not None and mask_path.exists() and mask_path.is_file():
+            if mask_path is not None:
                 arc_mask = f"masks/{mask_path.name}"
                 if arc_mask not in added_files:
                     zf.write(mask_path, arcname=arc_mask)
@@ -171,10 +194,20 @@ def export_active_learning_zip(
             json.dumps(label_studio_tasks, indent=2, ensure_ascii=False),
         )
 
-    return Response(
-        content=buf.getvalue(),
+    spool.seek(0)
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", mission_id).strip("_") or "mission"
+
+    def _iter_spool():
+        try:
+            while chunk := spool.read(64 * 1024):
+                yield chunk
+        finally:
+            spool.close()
+
+    return StreamingResponse(
+        _iter_spool(),
         media_type="application/zip",
         headers={
-            "Content-Disposition": f'attachment; filename="active_learning_{mission_id}.zip"'
+            "Content-Disposition": f'attachment; filename="active_learning_{safe_id}.zip"'
         },
     )

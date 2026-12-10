@@ -5,18 +5,22 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import threading
 import uuid
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
-from backend.app.dependencies import get_repo, get_settings
+from backend.app.dependencies import get_repo, get_settings, require_operator
 from backend.app.schemas import (
     ApiProblemError,
     ChangeDeltaResponse,
     ChangePairResponse,
+    DeleteMissionResponse,
+    DeleteSimulationsResponse,
     GeoJsonFeature,
     GeoJsonFeatureCollection,
     GeoJsonFeatureProperties,
@@ -29,14 +33,64 @@ from backend.app.schemas import (
     MissionSummaryResponse,
     SimulateIngestRequest,
     SimulateIngestResponse,
+    SimulatePairResponse,
 )
+from backend.app.services.mission_service import cleanup_mission_files
 from edge.config import EdgeSettings
 from edge.domain.entities import MissionStatus
 from edge.domain.georef import DEFAULT_DISCLAIMER, consolidate_hazard_polygons
 from edge.ports.inference_port import load_model_manifest
 from edge.ports.storage_port import MissionRepository
 
-router = APIRouter(prefix="/api/v1", tags=["missions"])
+router = APIRouter(prefix="/api/v1", tags=["missions"], dependencies=[Depends(require_operator)])
+
+
+_PIPELINE_INIT_LOCK = threading.Lock()
+
+
+def _get_pipeline_and_lock(request: Request, settings: EdgeSettings):
+    """Lazily initialize EdgePipeline & its execution lock in a thread-safe manner."""
+    from edge.main_edge import EdgePipeline
+
+    with _PIPELINE_INIT_LOCK:
+        pipeline = getattr(request.app.state, "sim_pipeline", None)
+        if pipeline is None:
+            pipeline = EdgePipeline(settings)
+            request.app.state.sim_pipeline = pipeline
+        lock = getattr(request.app.state, "pipeline_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            request.app.state.pipeline_lock = lock
+        return pipeline, lock
+
+
+def _run_pipeline_ingest_sync(
+    request: Request,
+    settings: EdgeSettings,
+    video_path: Path,
+    srt_path: Path,
+    location_name: str,
+) -> str | None:
+    from edge.adapters.ingest_watcher import MediaPair, compute_file_sha256
+
+    pipeline, lock = _get_pipeline_and_lock(request, settings)
+    sha = compute_file_sha256(video_path)
+    pair = MediaPair(video_path=video_path, srt_path=srt_path, sha256=sha)
+    with lock:
+        return pipeline.process_media_pair(pair, location_name=location_name)
+
+
+def _is_safe_mission_id(mission_id: str) -> bool:
+    return bool(mission_id) and "/" not in mission_id and "\\" not in mission_id and ".." not in mission_id
+
+
+def _detect_video_media_type(video_path: Path) -> str:
+    ext = video_path.suffix.lower()
+    if ext == ".mov":
+        return "video/quicktime"
+    if ext == ".avi":
+        return "video/x-msvideo"
+    return "video/mp4"
 
 
 def _load_or_zero_mask(mask_path: str | None, shape_hw: tuple[int, int]):
@@ -56,13 +110,10 @@ def _load_or_zero_mask(mask_path: str | None, shape_hw: tuple[int, int]):
     return np.zeros(shape_hw, dtype=np.uint8)
 
 
-def _is_simulation_mission(repo: MissionRepository, mission_id: str, mission_name: str) -> bool:
-    media = repo.get_media_file_by_mission(mission_id)
-    if media is not None:
-        fname = Path(media.video_path).name.lower()
-        if fname.startswith(("sim_", "sample_", "api_test_")):
-            return True
-        return False
+def _is_simulation_mission_from_video(video_path: str | None, mission_name: str) -> bool:
+    if video_path:
+        fname = Path(video_path).name.lower()
+        return fname.startswith(("sim_", "sample_", "api_test_"))
     lowered = mission_name.lower()
     return lowered.startswith(("sim ", "sample "))
 
@@ -74,7 +125,7 @@ def list_missions(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> MissionListResponse:
-    rows = repo.list_missions(status=status, limit=limit, offset=offset)
+    rows = repo.list_missions_with_media(status=status, limit=limit, offset=offset)
     total = repo.count_missions(status=status)
     items = [
         MissionSummaryResponse(
@@ -89,9 +140,9 @@ def list_missions(
             total_landslide_m2=m.total_landslide_m2,
             blocked_roads_count=m.blocked_roads_count,
             baseline_mission_id=m.baseline_mission_id,
-            is_simulation=_is_simulation_mission(repo, m.mission_id, m.name),
+            is_simulation=_is_simulation_mission_from_video(video_path, m.name),
         )
-        for m in rows
+        for m, video_path in rows
     ]
     return MissionListResponse(total=total, limit=limit, offset=offset, items=items)
 
@@ -101,6 +152,7 @@ def simulate_ingest(
     request: Request,
     payload: SimulateIngestRequest,
     settings: EdgeSettings = Depends(get_settings),
+    _operator: None = Depends(require_operator),
 ) -> SimulateIngestResponse:
     if settings.app_env != "laptop_dev":
         raise ApiProblemError(
@@ -111,8 +163,6 @@ def simulate_ingest(
         )
 
     # Lazy import keeps RPi 5 field API process decoupled from OpenCV/ONNX/ML-Colab
-    from edge.adapters.ingest_watcher import MediaPair, compute_file_sha256
-    from edge.main_edge import EdgePipeline
     from ml_colab.scripts.synthetic_srt_gen import generate_synthetic_lembah_anai_mission
 
     prefix = "sim_baseline" if payload.scenario == "baseline" else "sim_lembah_anai"
@@ -128,17 +178,13 @@ def simulate_ingest(
         scenario=payload.scenario,
     )
 
-    pipeline = getattr(request.app.state, "sim_pipeline", None)
-    if pipeline is None:
-        pipeline = EdgePipeline(settings)
-        request.app.state.sim_pipeline = pipeline
-
-    pair = MediaPair(
+    mission_id = _run_pipeline_ingest_sync(
+        request,
+        settings,
         video_path=video_path,
         srt_path=srt_path,
-        sha256=compute_file_sha256(video_path),
+        location_name=payload.location_name,
     )
-    mission_id = pipeline.process_media_pair(pair, location_name=payload.location_name)
     if mission_id is None:
         raise ApiProblemError(
             status=409,
@@ -156,6 +202,7 @@ def simulate_ingest(
 
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".avi"}
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+MAX_SRT_BYTES = 10 * 1024 * 1024
 
 
 @router.post("/missions/upload", response_model=SimulateIngestResponse, status_code=201)
@@ -165,6 +212,7 @@ async def upload_drone_mission(
     srt: UploadFile = File(...),
     location_name: str = Form(default="Koridor Lembah Anai, Sumatera Barat"),
     settings: EdgeSettings = Depends(get_settings),
+    _operator: None = Depends(require_operator),
 ) -> SimulateIngestResponse:
     video_ext = Path(video.filename or "").suffix.lower()
     srt_ext = Path(srt.filename or "").suffix.lower()
@@ -189,6 +237,15 @@ async def upload_drone_mission(
     unique_stem = f"upload_{safe_stem[:40]}_{uuid.uuid4().hex[:6]}"
 
     settings.watch_dir.mkdir(parents=True, exist_ok=True)
+    import psutil
+
+    if psutil.disk_usage(str(settings.watch_dir)).free < (MAX_UPLOAD_BYTES + 100 * 1024 * 1024):
+        raise ApiProblemError(
+            status=507,
+            title="Penyimpanan Penuh",
+            detail="Ruang penyimpanan lokal tidak mencukupi untuk menerima unggahan video baru.",
+            problem_type="https://aeroguard.local/problems/insufficient-storage",
+        )
     dst_video = settings.watch_dir / f"{unique_stem}{video_ext}"
     dst_srt = settings.watch_dir / f"{unique_stem}.srt"
 
@@ -204,28 +261,46 @@ async def upload_drone_mission(
                         detail="Maksimum ukuran video yang dapat diunggah melalui web adalah 500 MB.",
                         problem_type="https://aeroguard.local/problems/payload-too-large",
                     )
-                out_v.write(chunk)
-        srt_bytes = await srt.read()
-        dst_srt.write_bytes(srt_bytes)
+                await run_in_threadpool(out_v.write, chunk)
+        srt_total = 0
+        with dst_srt.open("wb") as out_s:
+            while chunk := await srt.read(256 * 1024):
+                srt_total += len(chunk)
+                if srt_total > MAX_SRT_BYTES:
+                    raise ApiProblemError(
+                        status=413,
+                        title="Ukuran File Telemetri Terlalu Besar",
+                        detail="Maksimum ukuran file .SRT yang diizinkan adalah 10 MB.",
+                        problem_type="https://aeroguard.local/problems/payload-too-large",
+                    )
+                await run_in_threadpool(out_s.write, chunk)
     except Exception:
         dst_video.unlink(missing_ok=True)
         dst_srt.unlink(missing_ok=True)
         raise
 
-    from edge.adapters.ingest_watcher import MediaPair, compute_file_sha256
-    from edge.main_edge import EdgePipeline
+    # Validate that uploaded .SRT actually contains valid DJI GPS telemetry before running pipeline
+    from edge.adapters.srt_parser import parse_srt_file
 
-    pipeline = getattr(request.app.state, "sim_pipeline", None)
-    if pipeline is None:
-        pipeline = EdgePipeline(settings)
-        request.app.state.sim_pipeline = pipeline
+    parsed_pts = await run_in_threadpool(parse_srt_file, dst_srt)
+    if not parsed_pts:
+        dst_video.unlink(missing_ok=True)
+        dst_srt.unlink(missing_ok=True)
+        raise ApiProblemError(
+            status=422,
+            title="Telemetri GPS .SRT Tidak Valid",
+            detail="Berkas .SRT tidak memuat koordinat GPS (latitude/longitude) drone DJI yang valid. Pastikan fitur Video Captions (.SRT) aktif saat merekam.",
+            problem_type="https://aeroguard.local/problems/invalid-srt-telemetry",
+        )
 
-    pair = MediaPair(
-        video_path=dst_video,
-        srt_path=dst_srt,
-        sha256=compute_file_sha256(dst_video),
+    mission_id = await run_in_threadpool(
+        _run_pipeline_ingest_sync,
+        request,
+        settings,
+        dst_video,
+        dst_srt,
+        cleaned_loc[:160],
     )
-    mission_id = pipeline.process_media_pair(pair, location_name=cleaned_loc[:160])
     if mission_id is None:
         dst_video.unlink(missing_ok=True)
         dst_srt.unlink(missing_ok=True)
@@ -243,12 +318,114 @@ async def upload_drone_mission(
     )
 
 
-@router.delete("/missions/{mission_id}")
+@router.post("/missions/simulate-pair", response_model=SimulatePairResponse, status_code=201)
+def simulate_paired_missions(
+    request: Request,
+    payload: SimulateIngestRequest,
+    settings: EdgeSettings = Depends(get_settings),
+    _operator: None = Depends(require_operator),
+) -> SimulatePairResponse:
+    """Generate a matched Baseline (t0) + Galodo Event (t1) simulation pair guaranteed to align."""
+    if settings.app_env != "laptop_dev":
+        raise ApiProblemError(
+            status=403,
+            title="Simulation Disabled in Field Mode",
+            detail="Endpoint simulasi hanya tersedia pada mode pengembangan laptop (APP_ENV=laptop_dev).",
+            problem_type="https://aeroguard.local/problems/simulation-disabled",
+        )
+    from ml_colab.scripts.synthetic_srt_gen import generate_synthetic_lembah_anai_mission
+
+    tag = uuid.uuid4().hex[:6]
+    seed_val = int(uuid.uuid4().int % 100_000)
+
+    b_vid, b_srt = generate_synthetic_lembah_anai_mission(
+        output_dir=settings.watch_dir,
+        stem=f"sim_baseline_{tag}",
+        duration_sec=payload.duration_sec,
+        fps=payload.fps,
+        width=640,
+        height=360,
+        seed=seed_val,
+        scenario="baseline",
+    )
+    baseline_id = _run_pipeline_ingest_sync(
+        request,
+        settings,
+        video_path=b_vid,
+        srt_path=b_srt,
+        location_name=f"{payload.location_name} (Baseline t0)",
+    )
+
+    g_vid, g_srt = generate_synthetic_lembah_anai_mission(
+        output_dir=settings.watch_dir,
+        stem=f"sim_galodo_{tag}",
+        duration_sec=payload.duration_sec,
+        fps=payload.fps,
+        width=640,
+        height=360,
+        seed=seed_val + 1,
+        scenario="galodo_event",
+    )
+    galodo_id = _run_pipeline_ingest_sync(
+        request,
+        settings,
+        video_path=g_vid,
+        srt_path=g_srt,
+        location_name=payload.location_name,
+    )
+    if not baseline_id or not galodo_id:
+        raise ApiProblemError(
+            status=409,
+            title="Duplicate Simulation Pair",
+            detail="Pasangan simulasi identik sudah pernah diproses.",
+            problem_type="https://aeroguard.local/problems/duplicate-media",
+        )
+    return SimulatePairResponse(
+        baseline_mission_id=baseline_id,
+        mission_id=galodo_id,
+        status="COMPLETED",
+        message="Pasangan simulasi Baseline (t0) & Galodo (t1) berhasil dibuat untuk Before–After.",
+    )
+
+
+@router.delete("/missions/simulations", response_model=DeleteSimulationsResponse)
+def delete_all_simulation_missions(
+    repo: MissionRepository = Depends(get_repo),
+    settings: EdgeSettings = Depends(get_settings),
+    _operator: None = Depends(require_operator),
+) -> DeleteSimulationsResponse:
+    """Delete all simulation missions to keep operational dashboard clean."""
+    deleted_count = 0
+    offset = 0
+    page_size = 200
+    while True:
+        rows = repo.list_missions_with_media(limit=page_size, offset=offset)
+        if not rows:
+            break
+        deleted_in_page = 0
+        for m, video_path in rows:
+            if not _is_simulation_mission_from_video(video_path, m.name):
+                continue
+            media = repo.get_media_file_by_mission(m.mission_id)
+            if repo.delete_mission(m.mission_id):
+                deleted_count += 1
+                deleted_in_page += 1
+                cleanup_mission_files(m.mission_id, media, settings)
+        if len(rows) < page_size:
+            break
+        offset += len(rows) - deleted_in_page
+
+    return DeleteSimulationsResponse(deleted_count=deleted_count)
+
+
+@router.delete("/missions/{mission_id}", response_model=DeleteMissionResponse)
 def delete_mission(
     mission_id: str,
     repo: MissionRepository = Depends(get_repo),
     settings: EdgeSettings = Depends(get_settings),
-) -> dict[str, str]:
+    _operator: None = Depends(require_operator),
+) -> DeleteMissionResponse:
+    media = repo.get_media_file_by_mission(mission_id)
     deleted = repo.delete_mission(mission_id)
     if not deleted:
         raise ApiProblemError(
@@ -257,17 +434,15 @@ def delete_mission(
             detail=f"Misi dengan ID '{mission_id}' tidak ditemukan.",
             problem_type="https://aeroguard.local/problems/mission-not-found",
         )
-    mission_dir = (settings.storage_dir / "missions" / mission_id).resolve()
-    storage_root = settings.storage_dir.resolve()
-    if mission_dir.is_relative_to(storage_root) and mission_dir.exists():
-        shutil.rmtree(mission_dir, ignore_errors=True)
-    return {"status": "deleted", "mission_id": mission_id}
+    cleanup_mission_files(mission_id, media, settings)
+    return DeleteMissionResponse(status="deleted", mission_id=mission_id)
 
 
 @router.get("/missions/{mission_id}/video")
 def get_mission_video(
     mission_id: str,
     repo: MissionRepository = Depends(get_repo),
+    settings: EdgeSettings = Depends(get_settings),
 ) -> FileResponse:
     media = repo.get_media_file_by_mission(mission_id)
     if media is None:
@@ -277,7 +452,15 @@ def get_mission_video(
             detail=f"Video sumber untuk misi '{mission_id}' tidak ditemukan.",
             problem_type="https://aeroguard.local/problems/media-not-found",
         )
-    video_path = Path(media.video_path)
+    video_path = Path(media.video_path).resolve()
+    allowed_roots = (settings.watch_dir.resolve(), settings.storage_dir.resolve())
+    if not any(video_path.is_relative_to(root) for root in allowed_roots):
+        raise ApiProblemError(
+            status=403,
+            title="Forbidden Media Path",
+            detail="Berkas video berada di luar direktori penyimpanan yang diizinkan.",
+            problem_type="https://aeroguard.local/problems/invalid-media-path",
+        )
     if not video_path.exists() or not video_path.is_file():
         raise ApiProblemError(
             status=404,
@@ -285,7 +468,7 @@ def get_mission_video(
             detail=f"Berkas video '{video_path.name}' sudah tidak ada di penyimpanan lokal.",
             problem_type="https://aeroguard.local/problems/media-not-found",
         )
-    return FileResponse(path=video_path, media_type="video/mp4")
+    return FileResponse(path=video_path, media_type=_detect_video_media_type(video_path))
 
 
 @router.get("/missions/{mission_id}/geojson", response_model=GeoJsonFeatureCollection)
@@ -318,8 +501,8 @@ def get_mission_geojson(
                     type="Feature",
                     id=zone.poly_id,
                     geometry=GeoJsonPolygonGeometry(
-                        type="Polygon",
-                        coordinates=[zone.ring_wgs84],
+                        type=zone.geometry_type,
+                        coordinates=zone.coordinates_wgs84 or [zone.ring_wgs84],
                     ),
                     properties=GeoJsonFeatureProperties(
                         hazard_class=zone.hazard_class,
@@ -492,7 +675,30 @@ def get_mission_changes(
         max_distance_m=max_distance_m,
     )
 
-    warped_dir = settings.storage_dir / "missions" / mission_id / "warped"
+    if not _is_safe_mission_id(mission_id) or not _is_safe_mission_id(base_id):
+        raise ApiProblemError(
+            status=400,
+            title="Invalid Mission ID",
+            detail="Format ID misi tidak valid.",
+            problem_type="https://aeroguard.local/problems/invalid-mission-id",
+        )
+
+    warped_dir = (settings.storage_dir / "missions" / mission_id / "warped").resolve()
+    if not warped_dir.is_relative_to(settings.storage_dir.resolve()):
+        raise ApiProblemError(
+            status=400,
+            title="Invalid Mission Path",
+            detail="Lokasi penyimpanan misi tidak valid.",
+            problem_type="https://aeroguard.local/problems/invalid-media-path",
+        )
+
+    # Return cached homography & delta analysis if already computed for this mission pair
+    cache_file = warped_dir / f"changes_{base_id}_{int(round(max_distance_m * 10))}.json"
+    if cache_file.exists() and cache_file.is_file():
+        try:
+            return MissionChangesResponse.model_validate_json(cache_file.read_text(encoding="utf-8"))
+        except Exception:
+            cache_file.unlink(missing_ok=True)
     pair_responses: list[ChangePairResponse] = []
     aligned_count = 0
 
@@ -584,10 +790,16 @@ def get_mission_changes(
             )
         )
 
-    return MissionChangesResponse(
+    response = MissionChangesResponse(
         mission_id=mission_id,
         baseline_mission_id=base_id,
         total_pairs=len(pair_responses),
         aligned_pairs=aligned_count,
         pairs=pair_responses,
     )
+    try:
+        warped_dir.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(response.model_dump_json(), encoding="utf-8")
+    except Exception:
+        pass
+    return response

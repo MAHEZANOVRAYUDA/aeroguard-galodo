@@ -192,3 +192,13 @@ class TestHailoAdapterAndFactory:
         )
         hailo_engine = create_inference_engine(hailo_settings)
         assert isinstance(hailo_engine, HailoInferenceEngine)
+
+    def test_manifest_includes_enable_clahe_and_onnx_validates_input_shape(self, tmp_path: Path) -> None:
+        manifest = load_model_manifest(Path("models/model_manifest.json"))
+        assert manifest.enable_clahe is True
+
+        onnx_path = _create_tiny_test_onnx_model(tmp_path / "tiny_galodo.onnx")
+        engine = OnnxInferenceEngine(model_path=onnx_path, manifest=manifest)
+        engine.load()
+        with pytest.raises(ValueError, match="Expected RGB frame"):
+            engine.predict(np.zeros((64, 64), dtype=np.uint8))

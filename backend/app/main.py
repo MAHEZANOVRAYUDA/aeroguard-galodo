@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -31,15 +32,15 @@ LOCAL_ALLOWED_ORIGINS = [
     "http://192.168.50.1:8000",
 ]
 
-# CSP compliant with MapLibre GL JS v4 WebGL blob workers + optional Carto/Esri basemap tiles (with offline DEMNAS fallback)
+# CSP compliant with MapLibre GL JS v4 WebGL blob workers + optional OSM/Carto/Esri basemap tiles (with offline DEMNAS fallback)
 OFFLINE_CSP = (
     "default-src 'self'; "
     "script-src 'self' blob:; "
     "worker-src 'self' blob:; "
     "child-src 'self' blob:; "
     "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://server.arcgisonline.com; "
-    "connect-src 'self' data: blob: https://*.basemaps.cartocdn.com https://server.arcgisonline.com; "
+    "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com; "
+    "connect-src 'self' data: blob: https://tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com; "
     "font-src 'self' data:; "
     "frame-ancestors 'none'; "
     "base-uri 'self';"
@@ -74,16 +75,23 @@ def create_app(
     frontend_dist_dir: Path | None = None,
 ) -> FastAPI:
     resolved_settings = settings if settings is not None else load_settings()
+    if resolved_settings.app_env == "rpi_field" and not resolved_settings.operator_pin.strip():
+        raise ValueError("OPERATOR_PIN must be configured when APP_ENV=rpi_field")
+
     repo = SqliteRepository(
         resolved_settings.sqlite_db_path,
         max_payload_bytes=resolved_settings.max_sync_payload_bytes,
     )
     repo.initialize()
 
+    is_field = resolved_settings.app_env == "rpi_field"
     app = FastAPI(
         title="AEROGUARD-GALODO Local Offline Web-GIS API",
         version="0.2.0",
         description="Local offline API for Edge-AI disaster mapping in West Sumatra.",
+        docs_url=None if is_field else "/docs",
+        redoc_url=None if is_field else "/redoc",
+        openapi_url=None if is_field else "/openapi.json",
     )
     app.state.settings = resolved_settings
     app.state.repo = repo
@@ -91,10 +99,11 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=LOCAL_ALLOWED_ORIGINS,
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Accept", "Range"],
     )
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
     @app.middleware("http")
     async def add_security_and_cache_headers(request: Request, call_next):
@@ -102,11 +111,14 @@ def create_app(
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
         path = request.url.path
         if not path.startswith("/docs") and not path.startswith("/redoc"):
             response.headers["Content-Security-Policy"] = OFFLINE_CSP
         if path.startswith("/assets/"):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif path.startswith("/api/v1/media/"):
+            response.headers.setdefault("Cache-Control", "public, max-age=86400, immutable")
         elif path.startswith("/api/v1/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response

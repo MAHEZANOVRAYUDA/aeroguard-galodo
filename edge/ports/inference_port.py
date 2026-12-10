@@ -24,6 +24,7 @@ class ModelManifest:
     mean: tuple[float, float, float]
     std: tuple[float, float, float]
     classes: tuple[str, ...]
+    enable_clahe: bool = True
 
 
 def load_model_manifest(path: Path | str) -> ModelManifest:
@@ -46,6 +47,7 @@ def load_model_manifest(path: Path | str) -> ModelManifest:
         mean=(float(mean_vals[0]), float(mean_vals[1]), float(mean_vals[2])),
         std=(float(std_vals[0]), float(std_vals[1]), float(std_vals[2])),
         classes=tuple(str(c) for c in raw["classes"]),
+        enable_clahe=bool(raw.get("enable_clahe", True)),
     )
 
 

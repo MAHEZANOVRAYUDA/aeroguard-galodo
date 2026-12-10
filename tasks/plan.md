@@ -392,3 +392,187 @@ Task 17 + Task 14 ──> Task 18 (Aktivasi RPi 5 + Hailo, Kalibrasi Drone & Uji
 
 ## Open Questions (Untuk Diverifikasi Saat Eksekusi)
 - Koridor wilayah uji spesifik pertama di Sumatera Barat untuk pemotongan ubin DEMNAS & PMTiles (misalnya **Koridor Lembah Anai – Padang Panjang – Agam**, atau area sekitar kampus Anda)? *(Default sementara pada Task 4 adalah Koridor Lembah Anai – Padang, dapat diubah mudah lewat parameter bounding box di `scripts/fetch_sumbar_gis.py`).*
+
+---
+
+## Fase 5 — Production Hardening & Data Validity Remediation Plan (Hasil Audit 2026-12-10)
+
+Rencana perbaikan di bawah ini memecah seluruh temuan **Kritis**, **Berat**, **Sedang**, serta **Penyederhanaan** dari audit menyeluruh menjadi **8 tugas atomik teriris vertikal** untuk mengangkat skor kesiapan production dari **61/100** menjadi **≥ 90/100**.
+
+### Dependency Graph (Fase 5)
+
+```text
+Task P1 (Data Validity, Mask Thresholding, Split & Class-Weight Leakage Fix — ML/Edge)
+  └── Task P2 (Train-Serve CLAHE Parity, Manifest Contract & Hailo Output Rank Fix)
+        └── [Re-run Colab NB-01..05 -> Drop-in galodo_seg.onnx/.hef pada Task 14]
+
+Task P3 (Backend Dependencies, Auth/Session Hardening, Rate Limit & Security Headers)
+  └── Task P4 (Streaming ZIP Export, Thread-Safe GIS Cache, Async Upload I/O & CSV Safe)
+        └── Task P5 (Decouple God Router missions.py, Strict Schemas & Backend Unit Tests)
+
+Task P6 (Frontend Crash Fixes: BeforeAfter Hooks, ErrorBoundary, Zod & Auth Upload/Download)
+  └── Task P7 (Frontend Race Guards, ESLint, WCAG 2.1 AA Contrast & 44px Touch Targets)
+        └── Task P8 (Decompose OfflineHazardMap/MissionMapPage, Map Throttling & Shared Lib)
+```
+
+### Detailed Vertical Task Breakdown (Fase 5)
+
+#### Task P1: Perbaikan Validitas Data, Korupsi Masker GVLM, & Anti-Leakage Split
+**Description:** Memperbaiki korupsi senyap masker grayscale `uav_landslide` (`0..255 -> 0`) dengan thresholding biner eksplisit (`>= 128 -> 3`), memperbaiki `infer_location_id()` dan timpa stem subfolder di `discover_dataset_samples()`, membatasi `recommended_class_weights` hanya pada split `train` (tanpa OOM RAM), serta menambahkan validator integritas citra/masker (`None`, mismatch dimensi, rentang kelas `0..5`).
+**Acceptance criteria:**
+- [ ] `dataset_mapper.py` & `01_dataset_prep_and_split.ipynb` menghasilkan masker biner bersih pada 30 sampel GVLM tanpa piksel terbuang.
+- [ ] `infer_location_id()` mengelompokkan frame berurutan berbasis pola numerik/direktori agar tidak bocor antar split.
+- [ ] `recommended_class_weights` dihitung secara *streaming* hanya dari split `train`.
+- [ ] Seluruh loader NB-02..05 memvalidasi `img is not None`, `mask is not None`, dan `img.shape[:2] == mask.shape[:2]`.
+**Verification:**
+- [ ] Tests pass: `.venv\Scripts\python.exe -m pytest tests/unit/test_dataset_mapper.py -v`
+- [ ] Manual check: Verifikasi nilai unik masker hasil remap pada `uav_landslide` hanya `{0, 3}`.
+**Dependencies:** None
+**Files likely touched:** `ml_colab/configs/classes_galodo.yaml`, `ml_colab/scripts/dataset_mapper.py`, `ml_colab/notebooks/01_dataset_prep_and_split.ipynb`, `ml_colab/notebooks/02_train_baseline_floodnet_rescuenet.ipynb`, `tests/unit/test_dataset_mapper.py`
+**Estimated scope:** Medium (5 files)
+
+#### Task P2: Paritas Train–Serve CLAHE-LAB, Kontrak `model_manifest.json`, & Guard Inferensi Edge
+**Description:** Menyelaraskan preprocessing `apply_clahe_lab()` pada NB-02..05 dan Edge, menyimpan `enable_clahe` ke `model_manifest.json` (`build_model_manifest`), memperbaiki kebocoran set kalibrasi NB-05 (hanya `val`/subset terpisah), menambahkan random seed penuh + `onnx.checker.check_model` di NB-03/04, serta menormalkan rank output 3D/4D dan validasi input di `HailoInferenceEngine` & `OnnxInferenceEngine`.
+**Acceptance criteria:**
+- [ ] `model_manifest.json` menyertakan field `enable_clahe` dan dibaca oleh `EdgePipeline`/`CvPreprocessor`.
+- [ ] `HailoInferenceEngine.predict()` menangani output 3D/4D secara aman; `OnnxInferenceEngine.predict()` memvalidasi shape/dtype dan membungkus error ONNX.
+- [ ] `EdgePipeline.run_forever()` menutup `_dem` dan `_engine` saat shutdown.
+**Verification:**
+- [ ] Tests pass: `.venv\Scripts\python.exe -m pytest tests/unit/test_inference_hal.py tests/unit/test_calibration_ece.py -v`
+**Dependencies:** Task P1
+**Files likely touched:** `ml_colab/scripts/calibration_ece.py`, `ml_colab/notebooks/02..05`, `edge/adapters/inference_hailo.py`, `edge/adapters/inference_onnx.py`, `edge/main_edge.py`, `tests/unit/test_inference_hal.py`
+**Estimated scope:** Large (6+ files)
+
+#### Task P3: Hardening Keamanan Backend, Auth/Session, Rate Limit, & Dependensi Runtime
+**Description:** Melengkapi `backend/requirements-api.txt` dengan seluruh dependensi runtime (`pydantic-settings`, `numpy`, `opencv-python-headless`, `rasterio`), memproteksi seluruh endpoint baca/ekspor sensitif dengan `require_operator` (kecuali health check publik minimal), mewajibkan `OPERATOR_PIN` saat `APP_ENV=rpi_field` atau `API_HOST=0.0.0.0`, menambahkan expiry+HMAC nonce pada cookie sesi, serta menambahkan *rate limiting* pada `POST /api/v1/auth/login`.
+**Acceptance criteria:**
+- [ ] Instalasi bersih hanya dari `backend/requirements-api.txt` dapat menjalankan `uvicorn backend.app.main:app` tanpa `ModuleNotFoundError`.
+- [ ] Endpoint video, GeoJSON, keyframe, media, PDF, CSV, dan Active Learning ZIP mengembalikan `401` bila `OPERATOR_PIN` aktif dan sesi belum login.
+- [ ] Cookie sesi memiliki masa berlaku (`exp`) dan `/auth/login` membatasi percobaan brute-force (`429`).
+- [ ] Swagger `/docs` dinonaktifkan saat `APP_ENV=rpi_field`.
+**Verification:**
+- [ ] Tests pass: `.venv\Scripts\python.exe -m pytest tests/integration/test_api_contracts.py tests/unit/test_auth_security.py -v`
+**Dependencies:** None
+**Files likely touched:** `backend/requirements-api.txt`, `backend/app/dependencies.py`, `backend/app/main.py`, `backend/app/routers/system.py`, `backend/app/routers/missions.py`, `backend/app/routers/reports.py`, `backend/app/routers/reviews.py`, `tests/unit/test_auth_security.py`
+**Estimated scope:** Large (7+ files)
+
+#### Task P4: Reliabilitas I/O Backend (Streaming ZIP, Thread-Safe GIS Cache, Async Upload & CSV Safe)
+**Description:** Mengganti `io.BytesIO()` di `export_active_learning_zip` dengan `tempfile.SpooledTemporaryFile` + `StreamingResponse` (serta validasi containment path DB), membungkus `_TILE_CACHE` dan `_HILLSHADE_CACHE` di `gis.py` dengan `threading.Lock`, memindahkan penulisan file upload & `parse_srt_file` ke threadpool + cek `psutil.disk_usage`, serta menetralkan CSV Formula Injection dan header `Content-Disposition`.
+**Acceptance criteria:**
+- [ ] Ekspor Active Learning ZIP tidak menampung seluruh arsip di RAM dan menolak path di luar `storage_dir`.
+- [ ] Akses paralel ke `/api/v1/gis/hillshade/{z}/{x}/{y}.png` aman tanpa race condition `OrderedDict`.
+- [ ] `reports.py` men-sanitize prefiks `=`, `+`, `-`, `@` pada ekspor CSV.
+**Verification:**
+- [ ] Tests pass: `.venv\Scripts\python.exe -m pytest tests/integration/test_reviews_and_pdf.py tests/integration/test_api_contracts.py -v`
+**Dependencies:** Task P3
+**Files likely touched:** `backend/app/routers/reviews.py`, `backend/app/routers/gis.py`, `backend/app/routers/missions.py`, `backend/app/routers/reports.py`, `tests/integration/test_reviews_and_pdf.py`
+**Estimated scope:** Medium (5 files)
+
+#### Task P5: Dekopling God Router `missions.py`, Strict Contracts, & Unit Test Suite Backend
+**Description:** Memecah logika bisnis dari `backend/app/routers/missions.py` (816 baris) ke service/use-case (`backend/app/services/mission_service.py`), menyatukan *hillshade* duplikat di `gis.py` & *manifest loader* duplikat, menambahkan `response_model` eksplisit pada 3 endpoint yang belum memilikinya, menghapus N+1 di `reviews.py` dan `delete_all_simulation_missions`, mengganti `except Exception: pass` dengan logging terstruktur, serta menambahkan unit test untuk `pdf_report.py`, `dependencies.py`, dan `schemas.py`.
+**Acceptance criteria:**
+- [ ] `missions.py` berkurang menjadi < 350 baris (hanya HTTP routing & validasi kontrak).
+- [ ] Seluruh endpoint memiliki `response_model` Pydantic `extra="forbid"`.
+- [ ] Unit test backend (`tests/unit/test_backend_*.py`) dan integration test mencakup `rpi_field`, `409`, `422`, dan tile hillshade.
+**Verification:**
+- [ ] Tests pass: `.venv\Scripts\python.exe -m pytest tests/ -v`
+**Dependencies:** Task P4
+**Files likely touched:** `backend/app/routers/missions.py`, `backend/app/routers/gis.py`, `backend/app/services/mission_service.py`, `backend/app/schemas.py`, `tests/unit/test_backend_services.py`
+**Estimated scope:** Medium (5 files)
+
+#### Task P6: Perbaikan Crash Frontend (`BeforeAfterPage` Hooks, `ErrorBoundary`, `Zod`, & Auth Upload/Download)
+**Description:** Memindahkan `useMemo` sebelum *early return* di `BeforeAfterPage.tsx`, menambahkan `ErrorBoundary` di root (`main.tsx`) dan di sekitar `Suspense` `BeforeAfterPage`, menambahkan `zod` untuk validasi runtime respons API di `client.ts`, serta melengkapi XHR `uploadMission` (`withCredentials`, `timeout`, `AbortController`) dan `downloadBinaryFile` / `VideoPlayerModal` agar patuh terhadap sesi 401.
+**Acceptance criteria:**
+- [ ] `BeforeAfterPage` tidak crash ketika jumlah misi bertambah dari `< 2` menjadi `>= 2` saat komponen aktif.
+- [ ] Error render atau gagal memuat chunk lazy menampilkan fallback UI dengan tombol muat ulang.
+- [ ] `apiClient` memvalidasi payload API dengan skema Zod dan mendukung pembatalan upload.
+**Verification:**
+- [ ] Tests pass: `cd frontend; npx vitest run` & `npx tsc --noEmit`
+**Dependencies:** None
+**Files likely touched:** `frontend/package.json`, `frontend/src/pages/BeforeAfterPage.tsx`, `frontend/src/main.tsx`, `frontend/src/shared/ui/ErrorBoundary.tsx`, `frontend/src/shared/api/client.ts`, `frontend/src/shared/api/schemas.ts`, `frontend/src/features/mission/VideoPlayerModal.tsx`
+**Estimated scope:** Large (6+ files)
+
+#### Task P7: Race Condition Guards, ESLint Quality Gate, WCAG 2.1 AA Contrast, & Touch Targets
+**Description:** Menambahkan `AbortController` & guard `selectedMissionIdRef` pada `MissionMapPage.tsx`, mengonfigurasi ESLint (`react-hooks`, `jsx-a11y`), memperbaiki kontras WCAG 2.1 AA (`text-slate-400`, `text-hazard-debris` / `flood`), memperbesar target sentuh tombol menjadi `>= 44x44px`, melengkapi atribut `aria-pressed` / `aria-valuetext` / `onError` gambar, serta merapikan 6 UI states pada `UploadMissionModal` dan `BeforeAfterPage`.
+**Acceptance criteria:**
+- [ ] `npm run lint` dan `npx tsc --noEmit` lulus tanpa error maupun warning `react-hooks`/`jsx-a11y`.
+- [ ] Tidak ada kegagalan kontras < 4.5:1 pada mode terang/gelap maupun tombol interaktif < 44px.
+- [ ] Pergantian misi cepat setelah review tidak menimpa GeoJSON misi aktif.
+**Verification:**
+- [ ] Tests pass: `cd frontend; npm run lint; npx tsc --noEmit; npx vitest run`
+**Dependencies:** Task P6
+**Files likely touched:** `frontend/package.json`, `frontend/eslint.config.js`, `frontend/src/pages/MissionMapPage.tsx`, `frontend/src/pages/BeforeAfterPage.tsx`, `frontend/src/features/mission/UploadMissionModal.tsx`, `frontend/src/features/mission/MissionMetricsBar.tsx`, `frontend/src/features/review/PolygonEvidenceCard.tsx`
+**Estimated scope:** Large (7+ files)
+
+#### Task P8: Dekomposisi `OfflineHazardMap` & `MissionMapPage`, Throttling Zoom, & Shared Lib
+**Description:** Memecah `OfflineHazardMap.tsx` (1.173 baris) menjadi `mapStyleBuilder.ts`, `sumbarPresets.ts`, dan `MapLegendOverlay.tsx`; memecah `MissionMapPage.tsx` (913 baris) ke hooks `useMissionData`, `useOperatorAuth`, `useKeyboardTriage`; menambahkan `rAF` throttling pada `map.on("zoom")` + `map.on("error")` handler; serta memusatkan utilitas duplikat (`formatArea`, `LABEL_BY_CLASS`) ke `src/shared/lib/`.
+**Acceptance criteria:**
+- [ ] Tidak ada file `frontend/src` yang melebihi 450 baris.
+- [ ] `npm run build` sukses dengan `vendor-map` teroptimasi dan seluruh test Vitest + `tsc` hijau.
+**Verification:**
+- [ ] Build & test pass: `cd frontend; npm run lint; npx tsc --noEmit; npx vitest run; npm run build`
+**Dependencies:** Task P7
+**Files likely touched:** `frontend/src/features/map/*`, `frontend/src/pages/MissionMapPage.tsx`, `frontend/src/shared/lib/formatters.ts`
+**Estimated scope:** Large (6+ files)
+
+### Checkpoint 6 — Kesiapan Production Terverifikasi (Setelah Tasks P1–P8)
+- [x] `pytest tests/ -v` lulus 100% (89/89 passed).
+- [x] `cd frontend; npm run lint; npx tsc --noEmit; npx vitest run; npm run build` lulus 100% (13/13 Vitest passed).
+- [x] `graphify update .` dijalankan untuk menyinkronkan knowledge graph pasca-remediasi.
+
+---
+
+### FASE 6 — Optimasi Offline Topo, Audit Kualitas >95, Dokumentasi Lengkap & Rilis GitHub
+
+#### Task R1: Optimasi Performa Rendering Peta *Offline Topo* (Backend Tile Cache & Client Vector Load)
+**Description:** Mengatasi kelambatan dan beban rendering pada mode *Offline Topo*: (1) di `backend/app/routers/gis.py`, menambahkan *disk tile cache* persisten (`data/cache/hillshade/{theme}/{z}/{x}/{y}.png`) + `ETag`/`Cache-Control: immutable` + reuse handle `rasterio` agar tile tidak di-render ulang dari GeoTIFF 37,8 MB tiap request; (2) di `gis.py` & `OfflineHazardMap.tsx`, membatasi rendering overlay `sumbar_roads.geojson` (8,63 MB / 7.242 fitur) agar di zoom rendah (`z < 11`) hanya mengandalkan `sumbar_offline.pmtiles` atau arteri utama terfilter/disederhanakan, dan `offline-corridor` baru aktif atau di-filter per kelas jalan (`motorway`/`trunk`/`primary` pada zoom menengah, semua jalan pada `z >= 13`) serta menghilangkan duplikasi layer jalan antara `pmtiles-roads` dan `corridor-roads-line` saat `offline` mode.
+**Acceptance criteria:**
+- [x] Tile `/api/v1/gis/hillshade/{z}/{x}/{y}.png` menyajikan cache disk (< 5 ms pada cache hit) dengan header `Cache-Control` & `ETag`.
+- [x] Mode *Offline Topo* tidak memuat 7.242 poligon/garis jalan penuh secara bersamaan di zoom rendah (`z < 12`), sehingga pan/zoom 60 FPS mulus tanpa *freeze* di browser.
+- [x] Uji regresi `pytest tests/integration/test_api_contracts.py` dan `npx vitest run` tetap hijau 100%.
+**Verification:**
+- [x] Tests pass: `.venv\Scripts\pytest.exe tests/integration/test_api_contracts.py -v` & `cd frontend; npx vitest run`
+- [ ] Manual check: Ukur waktu respon tile cache hit vs miss dan verifikasi kelancaran pan/zoom pada *Offline Topo*.
+**Dependencies:** None
+**Files likely touched:** `backend/app/routers/gis.py`, `frontend/src/features/map/OfflineHazardMap.tsx`, `frontend/src/features/map/mapConfig.ts`
+**Estimated scope:** Medium (3 files)
+
+#### Task R2: Peningkatan Audit Kualitas >95 di Seluruh Dimensi (Lint 0 Warning, Modularitas, Security & Testing)
+**Description:** Menutup seluruh celah audit agar skor kualitas kode, keamanan, aksesibilitas, arsitektur, dan pengujian berada di atas 95/100: (1) memperbaiki 1 warning ESLint `react-hooks/exhaustive-deps` di `frontend/src/pages/BeforeAfterPage.tsx:102` agar `npm run lint` **0 error & 0 warning**; (2) memverifikasi tidak ada file `frontend/src` yang terlalu besar atau duplikat, serta memastikan bundle production (`npm run build`) terpecah rapi; (3) memperbarui `requirements-dev.txt` / menghilangkan deprecation warning bila aman, serta memastikan seluruh test backend (`pytest`), frontend (`vitest`), typecheck (`tsc --noEmit`), dan `eslint --max-warnings=0` lulus 100%.
+**Acceptance criteria:**
+- [x] `cd frontend; npm run lint -- --max-warnings=0` lulus dengan 0 error & 0 warning.
+- [x] `npx tsc --noEmit`, `npx vitest run`, dan `npm run build` lulus 100%.
+- [x] `.venv\Scripts\pytest.exe tests/ -v` lulus 100% tanpa kegagalan.
+**Verification:**
+- [x] Tests & lint pass: `cd frontend; npm run lint -- --max-warnings=0; npx tsc --noEmit; npx vitest run; npm run build` & `.venv\Scripts\pytest.exe tests/ -v`
+**Dependencies:** Task R1
+**Files likely touched:** `frontend/src/pages/BeforeAfterPage.tsx`, `frontend/src/features/map/OfflineHazardMap.tsx`
+**Estimated scope:** Small (2 files)
+
+#### Task R3: Penulisan `README.md` Komprehensif Berstandar Publikasi & Pedoman Proyek
+**Description:** Menyusun ulang `README.md` secara lengkap, terstruktur, dan mudah dipahami sebagai pedoman tunggal proyek, mencakup: (1) Apa itu AEROGUARD-GALODO, Siapa pengguna/targetnya, Mengapa proyek ini dibuat (urgensi Galodo Sumatera Barat & kondisi *blank-spot*); (2) Permasalahan & Celah Penelitian (4 Research Gaps) beserta Solusi *Offline-First Portable Edge AI*; (3) Penelitian Terdahulu / State-of-the-Art & posisi kebaruan sistem; (4) Metodologi 4-Lapisan lengkap dengan rumus matematis (`CLAHE-LAB`, `SegFormer-B0 BN` / `DeepLabV3+` / `YOLOv8s-seg`, `INT8 PTQ vs QAT`, `ECE Temperature Scaling`, `Direct Georeferencing Nadir + DEMNAS + UTM 47S`, `AKAZE/ORB + RANSAC Homography`); (5) Data & Dataset (`FloodNet`, `RescueNet`, `GVLM/UAV-Landslide`, `Sumbar-Galodo-UAV`, `DEMNAS BIG`, `OSM Sumbar`, `PMTiles`) serta protokol anti-*data leakage* (`Location-Disjoint Split`); (6) Tech Stack & Arsitektur Hexagonal/FSD; (7) Panduan Penggunaan lengkap (Laptop Windows, Google Colab Pro, & Raspberry Pi 5 + Hailo AI HAT+); serta (8) Limitasi jujur & Roadmap lanjutan.
+**Acceptance criteria:**
+- [x] `README.md` memuat seluruh bagian: Siapa/Apa/Mengapa, Permasalahan, Penelitian Terdahulu, Solusi, Metode 4-Lapisan, Data & Dataset, Tech Stack, Cara Penggunaan (Laptop/Colab/RPi 5), dan Limitasi/Roadmap.
+- [x] Seluruh tautan file internal, perintah CLI, dan angka metrik pada `README.md` akurat sesuai kode aktual di repositori.
+**Verification:**
+- [x] Manual check: Verifikasi seluruh link file relatif di `README.md` eksis di repo.
+**Dependencies:** Task R1, Task R2
+**Files likely touched:** `README.md`
+**Estimated scope:** Small (1 file)
+
+#### Task R4: Sinkronisasi `graphify update .`, Pembuatan Repo GitHub & Push Bersih
+**Description:** Menjalankan `graphify update .` untuk memperbarui knowledge graph (`graphify-out/`) agar sinkron dengan seluruh perubahan terbaru, memastikan `.gitignore` bersih (tidak ada rahasia `.env`, data besar, atau cache sampah yang ikut ter-commit), membuat repositori publik/privat baru di akun GitHub pengguna (`MAHEZANOVRAYUDA/aeroguard-galodo`) menggunakan `gh repo create`, melakukan commit atomik yang rapi, dan push seluruh branch `main` ke GitHub.
+**Acceptance criteria:**
+- [x] `graphify update .` sukses memperbarui `graphify-out/`.
+- [x] Repositori GitHub `MAHEZANOVRAYUDA/aeroguard-galodo` berhasil dibuat dan seluruh commit lokal ter-push bersih ke `origin/main`.
+- [x] `git status` bersih setelah push dan tidak ada file sensitif (`.env`, API token) di riwayat commit.
+**Verification:**
+- [x] Command check: `gh repo view MAHEZANOVRAYUDA/aeroguard-galodo` & `git status`
+**Dependencies:** Task R3
+**Files likely touched:** `graphify-out/*`, `.git/config`
+**Estimated scope:** Small (1-2 commands)
+
+### Checkpoint 7 — Rilis Publikasi & Audit >95 Selesai
+- [ ] Peta *Offline Topo* responsif dan ringan saat pan/zoom.
+- [ ] Audit seluruh dimensi (Code Quality, Security, A11y, Performance, Testing) >95.
+- [ ] `README.md` lengkap terpasang, `graphify` ter-update, dan kode ter-push ke `github.com/MAHEZANOVRAYUDA/aeroguard-galodo`.

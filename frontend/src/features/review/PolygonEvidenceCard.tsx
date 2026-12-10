@@ -7,14 +7,8 @@ import {
   type KeyframeItem,
   type ReviewStatus,
 } from "../../entities/mission/types";
-
-const LABEL_BY_CLASS: Record<string, string> = Object.fromEntries(
-  HAZARD_CLASSES.map((c) => [c.key, c.shortLabel])
-);
-
-function formatArea(areaM2: number): string {
-  return `${areaM2.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m²`;
-}
+import { formatArea, SHORT_LABEL_BY_CLASS as LABEL_BY_CLASS } from "../../shared/lib/formatters";
+import { ModalDialog } from "../../shared/ui/ModalDialog";
 
 interface PolygonEvidenceCardProps {
   feature: GeoJsonFeature;
@@ -138,30 +132,30 @@ export function PolygonEvidenceCard({
 
       {keyframe && activeImgUrl ? (
         <figure className="mt-2.5 overflow-hidden rounded-md border border-slate-300 dark:border-posko-border">
-          <div className="flex items-center justify-between border-b border-slate-300 bg-slate-200/70 px-2 py-1 text-[11px] dark:border-posko-border dark:bg-posko-surface">
+          <div className="flex items-center justify-between border-b border-slate-300 bg-slate-200/70 px-2 py-1 text-xs dark:border-posko-border dark:bg-posko-surface">
             <div role="group" aria-label="Mode Foto Bukti" className="inline-flex gap-1">
               <button
                 type="button"
                 onClick={() => setImageMode("overlay")}
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition ${
+                className={`inline-flex min-h-[38px] items-center gap-1 rounded px-2.5 py-1 font-medium transition ${
                   imageMode === "overlay"
                     ? "bg-tealaction text-white"
                     : "text-slate-700 hover:bg-slate-300/60 dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
-                <Layers className="h-3 w-3" aria-hidden="true" />
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                 Overlay AI
               </button>
               <button
                 type="button"
                 onClick={() => setImageMode("raw")}
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition ${
+                className={`inline-flex min-h-[38px] items-center gap-1 rounded px-2.5 py-1 font-medium transition ${
                   imageMode === "raw"
                     ? "bg-tealaction text-white"
                     : "text-slate-700 hover:bg-slate-300/60 dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
-                <Eye className="h-3 w-3" aria-hidden="true" />
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                 Foto Asli
               </button>
             </div>
@@ -169,9 +163,9 @@ export function PolygonEvidenceCard({
               type="button"
               onClick={() => setIsLightboxOpen(true)}
               aria-label="Perbesar foto bukti udara"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-slate-700 hover:bg-slate-300/60 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[38px] items-center gap-1 rounded px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-300/60 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
               Perbesar
             </button>
           </div>
@@ -208,7 +202,7 @@ export function PolygonEvidenceCard({
           className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-800 focus:border-tealaction focus:outline-none disabled:opacity-60 dark:border-posko-border dark:bg-posko-surface dark:text-slate-200"
         >
           <option value="">Pertahankan kelas prediksi AI</option>
-          {HAZARD_CLASSES.map((cls) => (
+          {HAZARD_CLASSES.filter((cls) => cls.key !== feature.properties.hazard_class).map((cls) => (
             <option key={cls.key} value={cls.key}>
               Koreksi ke: {cls.shortLabel}
             </option>
@@ -231,7 +225,7 @@ export function PolygonEvidenceCard({
           type="button"
           disabled={isSubmitting}
           onClick={() => void handleAction("confirmed")}
-          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-md bg-hazard-verified px-3 py-2 text-xs font-medium text-white hover:bg-green-800 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:opacity-60"
+          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md bg-hazard-verified px-3 py-2 text-xs font-medium text-white hover:bg-green-800 disabled:opacity-60"
         >
           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
           {isSubmitting ? "Menyimpan..." : "Konfirmasi Temuan"}
@@ -240,78 +234,78 @@ export function PolygonEvidenceCard({
           type="button"
           disabled={isSubmitting}
           onClick={() => void handleAction("rejected")}
-          className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-60 dark:border-posko-border dark:text-slate-200 dark:hover:bg-slate-800"
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-60 dark:border-posko-border dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <XCircle className="h-4 w-4" aria-hidden="true" />
           Tolak
         </button>
       </div>
+      <p className="mt-1.5 hidden items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 lg:flex">
+        <span>Pintasan cepat:</span>
+        <span className="font-mono">↑/↓ Pilih · C Konfirmasi · R Tolak</span>
+      </p>
 
-      {/* High-resolution aerial image Lightbox */}
-      {isLightboxOpen && keyframe && activeImgUrl ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Pratinjau Foto Bukti Udara"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
-          onClick={() => setIsLightboxOpen(false)}
+      {/* High-resolution aerial image Lightbox (WCAG 2.1 AA accessible) */}
+      {keyframe && activeImgUrl ? (
+        <ModalDialog
+          open={isLightboxOpen}
+          onClose={() => setIsLightboxOpen(false)}
+          ariaLabel="Pratinjau Foto Bukti Udara"
+          maxWidthClass="max-w-4xl"
+          backdropClassName="bg-slate-950/85"
+          contentClassName="overflow-hidden rounded-xl border border-slate-700 bg-slate-900"
         >
-          <div
-            className="w-full max-w-4xl overflow-hidden rounded-xl border border-slate-700 bg-slate-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-700 px-4 py-2.5 text-xs text-slate-200">
-              <div className="flex items-center gap-3">
-                <span className="font-semibold">
-                  {LABEL_BY_CLASS[feature.properties.hazard_class] ?? feature.properties.hazard_class}
-                </span>
-                <div className="inline-flex rounded border border-slate-700 bg-slate-950 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setImageMode("overlay")}
-                    className={`rounded px-2 py-0.5 ${
-                      imageMode === "overlay" ? "bg-tealaction text-white" : "text-slate-300"
-                    }`}
-                  >
-                    Overlay AI
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setImageMode("raw")}
-                    className={`rounded px-2 py-0.5 ${
-                      imageMode === "raw" ? "bg-tealaction text-white" : "text-slate-300"
-                    }`}
-                  >
-                    Foto Asli
-                  </button>
-                </div>
+          <div className="flex items-center justify-between border-b border-slate-700 px-4 py-2.5 text-xs text-slate-200">
+            <div className="flex items-center gap-3">
+              <span className="font-semibold">
+                {LABEL_BY_CLASS[feature.properties.hazard_class] ?? feature.properties.hazard_class}
+              </span>
+              <div className="inline-flex rounded border border-slate-700 bg-slate-950 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setImageMode("overlay")}
+                  className={`min-h-[32px] rounded px-2.5 py-1 ${
+                    imageMode === "overlay" ? "bg-tealaction text-white" : "text-slate-300"
+                  }`}
+                >
+                  Overlay AI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImageMode("raw")}
+                  className={`min-h-[32px] rounded px-2.5 py-1 ${
+                    imageMode === "raw" ? "bg-tealaction text-white" : "text-slate-300"
+                  }`}
+                >
+                  Foto Asli
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsLightboxOpen(false)}
-                aria-label="Tutup pratinjau foto"
-                className="rounded p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
             </div>
-            <img
-              src={activeImgUrl}
-              alt="Pratinjau resolusi penuh bukti udara"
-              className="max-h-[75vh] w-full bg-black object-contain"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs tabular-nums text-slate-300">
-              <span>
-                Koordinat: {keyframe.lat.toFixed(5)}, {keyframe.lon.toFixed(5)} · Ketinggian AGL:{" "}
-                {keyframe.alt_agl.toFixed(1)} m
-              </span>
-              <span>
-                Luas: {formatArea(feature.properties.area_m2)} · Confidence:{" "}
-                {(feature.properties.confidence_cal * 100).toFixed(0)}%
-              </span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setIsLightboxOpen(false)}
+              aria-label="Tutup pratinjau foto"
+              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-        </div>
+          <img
+            src={activeImgUrl}
+            alt="Pratinjau resolusi penuh bukti udara"
+            className="max-h-[75vh] w-full bg-black object-contain"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs tabular-nums text-slate-300">
+            <span>
+              Koordinat: {keyframe.lat.toFixed(5)}, {keyframe.lon.toFixed(5)} · Ketinggian AGL:{" "}
+              {keyframe.alt_agl.toFixed(1)} m
+            </span>
+            <span>
+              Luas: {formatArea(feature.properties.area_m2)} · Confidence:{" "}
+              {(feature.properties.confidence_cal * 100).toFixed(0)}%
+            </span>
+          </div>
+        </ModalDialog>
       ) : null}
     </div>
   );

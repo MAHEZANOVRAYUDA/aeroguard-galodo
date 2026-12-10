@@ -6,12 +6,12 @@ export function MissionSkeleton({ stageLabel }: { stageLabel?: string }) {
   return (
     <div className="space-y-4 p-4" role="status" aria-label="Memuat data misi">
       {stageLabel ? (
-        <div className="rounded-lg border border-teal-700/40 bg-teal-950/30 p-3 dark:bg-teal-950/40">
-          <div className="mb-2 flex items-center justify-between text-xs font-medium text-teal-700 dark:text-teal-300">
+        <div className="rounded-lg border border-teal-200 bg-teal-50 p-3 dark:border-teal-700/40 dark:bg-teal-950/40">
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs font-medium text-teal-900 dark:text-teal-300">
             <span>{stageLabel}</span>
-            <span className="tabular-nums">Extract → AI → Georef</span>
+            <span className="shrink-0 tabular-nums">Extract → AI → Georef</span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-teal-200/80 dark:bg-slate-800">
             <div className="h-full w-2/3 animate-pulse rounded-full bg-tealaction" />
           </div>
         </div>

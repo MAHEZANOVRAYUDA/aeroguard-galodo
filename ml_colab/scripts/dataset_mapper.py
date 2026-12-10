@@ -94,6 +94,7 @@ def remap_mask(
     if mask.ndim != 2:
         raise ValueError(f"Expected 2D grayscale segmentation mask, got shape {mask.shape}")
 
+    ds_cfg = config.get("dataset_mappings", {}).get(source_dataset, {})
     lut, known_indices = build_lut(source_dataset, config)
     mask_u8 = mask.astype(np.uint8, copy=False)
 
@@ -105,6 +106,11 @@ def remap_mask(
                 f"Unknown class indices {unknown} in dataset '{source_dataset}' "
                 f"(known: {sorted(known_indices)})"
             )
+
+    binary_threshold = ds_cfg.get("binary_threshold")
+    if binary_threshold is not None and not strict:
+        pos_cls = np.uint8(ds_cfg.get("positive_class", 1))
+        return np.where((mask_u8 == 1) | (mask_u8 >= int(binary_threshold)), pos_cls, np.uint8(0))
 
     return lut[mask_u8]
 
@@ -140,6 +146,8 @@ def infer_location_id(
     base = _FRAME_SUFFIX_RE.sub("", stem).strip("_-")
     if not base:
         base = stem
+    if base.isdigit():
+        base = f"seq_{int(base) // 100}"
     return f"{source_dataset}::{base}"
 
 
@@ -289,7 +297,7 @@ def export_split_manifest(
     out_root.mkdir(parents=True, exist_ok=True)
 
     num_classes = int(config["num_classes"])
-    all_remapped_masks: list[np.ndarray] = []
+    train_pixel_counts = np.zeros(num_classes, dtype=np.int64)
     manifest_splits: dict[str, list[dict[str, str]]] = {}
     split_counts: dict[str, int] = {}
     split_locations: dict[str, list[str]] = {}
@@ -304,9 +312,17 @@ def export_split_manifest(
         locs: set[str] = set()
 
         for sample in samples:
+            raw_img = cv2.imread(str(sample.image_path), cv2.IMREAD_COLOR)
+            if raw_img is None:
+                raise FileNotFoundError(f"Could not read image file: {sample.image_path}")
             raw_mask = cv2.imread(str(sample.mask_path), cv2.IMREAD_UNCHANGED)
             if raw_mask is None:
                 raise FileNotFoundError(f"Could not read mask file: {sample.mask_path}")
+            if raw_img.shape[:2] != raw_mask.shape[:2]:
+                raise ValueError(
+                    f"Image-mask dimension mismatch for '{sample.sample_id}': "
+                    f"image={raw_img.shape[:2]}, mask={raw_mask.shape[:2]}"
+                )
             if raw_mask.ndim == 3:
                 # Safely unwrap grayscale-saved-as-RGB; fail fast on color-coded RGB masks to prevent silent corruption
                 if (
@@ -321,7 +337,9 @@ def export_split_manifest(
                     )
 
             remapped = remap_mask(raw_mask, sample.source_dataset, config, strict=strict_remap)
-            all_remapped_masks.append(remapped)
+            if split_name == "train":
+                binc = np.bincount(remapped.ravel(), minlength=num_classes)
+                train_pixel_counts += binc[:num_classes]
 
             img_ext = sample.image_path.suffix or ".png"
             dst_img = img_out_dir / f"{sample.sample_id}{img_ext}"
@@ -345,7 +363,16 @@ def export_split_manifest(
         split_counts[split_name] = len(entries)
         split_locations[split_name] = sorted(locs)
 
-    pixel_dist = compute_pixel_distribution(all_remapped_masks, num_classes=num_classes)
+    total_train_px = int(train_pixel_counts.sum())
+    pixel_dist: dict[int, dict[str, int | float]] = {}
+    for cls_id in range(num_classes):
+        px = int(train_pixel_counts[cls_id])
+        ratio = float(px / total_train_px) if total_train_px > 0 else 0.0
+        pixel_dist[cls_id] = {
+            "pixels": px,
+            "ratio": ratio,
+            "percent": round(ratio * 100.0, 4),
+        }
     class_weights = compute_class_weights(pixel_dist)
 
     summary: dict[str, Any] = {

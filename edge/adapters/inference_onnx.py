@@ -89,6 +89,8 @@ class OnnxInferenceEngine(BaseInferenceEngine):
         return np.transpose(norm, (2, 0, 1))[np.newaxis, ...].astype(np.float32)
 
     def predict(self, rgb_frame: np.ndarray) -> SegmentationOutput:
+        if rgb_frame.ndim != 3 or rgb_frame.shape[2] != 3:
+            raise ValueError(f"Expected RGB frame with shape (H, W, 3), got {rgb_frame.shape}")
         if self._session is None:
             self.load()
 
@@ -96,7 +98,10 @@ class OnnxInferenceEngine(BaseInferenceEngine):
         inp = self._prepare_input(rgb_frame)
 
         t0 = time.perf_counter()
-        outputs = self._session.run(None, {self._input_name: inp})
+        try:
+            outputs = self._session.run(None, {self._input_name: inp})
+        except Exception as exc:
+            raise RuntimeError(f"ONNX inference failed ({self._backend_name}): {exc}") from exc
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         logits = np.asarray(outputs[0], dtype=np.float32)

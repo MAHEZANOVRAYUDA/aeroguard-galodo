@@ -76,6 +76,11 @@ export interface SystemHealth {
   app_env: "laptop_dev" | "rpi_field";
   inference_backend: "onnx" | "hailo" | "mock";
   model_path: string;
+  model_version?: string;
+  model_size_bytes?: number;
+  is_mvp_stub?: boolean;
+  temperature?: number;
+  camera_calibrated?: boolean;
   telemetry: {
     recorded_at: string | null;
     cpu_temp_c: number | null;
@@ -116,13 +121,20 @@ export interface MissionListResponse {
   items: MissionSummary[];
 }
 
+export type GeoJsonHazardGeometry =
+  | {
+      type: "Polygon";
+      coordinates: number[][][];
+    }
+  | {
+      type: "MultiPolygon";
+      coordinates: number[][][][];
+    };
+
 export interface GeoJsonFeature {
   type: "Feature";
   id: string;
-  geometry: {
-    type: "Polygon";
-    coordinates: number[][][];
-  };
+  geometry: GeoJsonHazardGeometry;
   properties: {
     hazard_class: string;
     confidence_cal: number;

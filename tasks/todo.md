@@ -55,6 +55,12 @@
 - [x] **Audit & Perbaikan Web-GIS + API:** Perbaikan 403 OSM & `Referrer-Policy`, penggantian basemap ke *Offline Topo* + *Esri World Street Map* + *Esri Satelit*, konsolidasi poligon tumpang-tindih UTM 47S (`consolidate_hazard_polygons`), tombol *Fokus Misi*, *Toggle Foto Asli vs Overlay AI*, *Lightbox*, modal *Unggah Video (.MP4 + .SRT)* & pemutar video, *Before–After* ter-warp + satuan $\text{m}^2$, serta *Sitrep PDF* Bahasa Indonesia/WIB.
 - [x] **Data Spasial Offline Lembah Anai (`gis_data/`):** Raster **DEMNAS BIG 8,35m resmi** (`DEMNAS_0715-62_v1.0.tif` → `sumbar_corridor_demnas.tif`, 3333×3333 piksel, `EPSG:4326`, cakupan `100.25..100.50, -0.50..-0.25`), 1.187 fitur OSM nyata (`sumbar_roads.geojson`), dan arsip vektor offline `sumbar_offline.pmtiles` (249 tile z11–15: `water`, `buildings`, `roads`). Mendukung penggabungan multi-kotak via `scripts/fetch_sumbar_gis.py --clip-demnas <folder_demnas> --full-extent`.
 - [x] **Hardening Notebook Colab & Validator Drop-In:** Perbaikan bug *nested discovery* NB-01, `drop_last` & `np.clip` NB-02/03, `weights_only=False` & `dynamo=False` NB-04, verifikasi JSON/AST 5/5 notebook, serta skrip `scripts/verify_colab_bundle.py`.
+- [x] **Audit & Hardening 5-Lapisan (H1–H8, 2026-12-07):** Threadpool + lock anti-freeze pada upload/simulasi, limit `.SRT` 10 MB (`413`), path/MIME hardening video, hapus N+1 query `GET /missions` (`LEFT JOIN`), batch review atomik lintas sibling, pembersihan `sync_queue` & file `watch_dir` saat `DELETE /missions`, `PRAGMA user_version=1`, konsolidasi poligon `STRtree` + dukungan `MultiPolygon`/holes, prioritas kelas jalan OSM (`motorway`/`trunk`/`primary` > `residential`), perbaikan hillshade DEMNAS metrik + ETag/304 cache + streaming `/roads` + cache `/media`, stabilisasi `corridorBbox` MapLibre + styling `motorway`/`tertiary`, refactoring `MissionMapPage.tsx` + `ModalDialog` WCAG 2.1 AA (`Escape`/focus-trap), inline error + progress bar upload, touch target ≥ 36–40px, dan `setPointerCapture` pada *Before–After*.
+- [x] **Audit Independen, Pemetaan Se-Sumatera Barat & Scientific Provenance (2026-12-07):**
+  - *Edge & Backend:* Sinkronisasi geometri *undistort* raw+overlay (`cv_preprocess.py`), mitigasi OOM `blurry_window` O(1), `GZipMiddleware` FastAPI, cache homografi Before–After, proteksi opsional PIN Operator (`OPERATOR_PIN` cookie `HttpOnly; SameSite=Strict`), validasi `.SRT` korup `422` RFC 7807, transparansi *provenance* (`model_version`, `is_mvp_stub`, `temperature`, `camera_calibrated`) di `/system/health` & **Sitrep PDF**, ekspor tabel ilmiah `metrics.csv`, serta endpoint pembersih simulasi (`DELETE /missions/simulations`).
+  - *Geospasial Offline Seluruh Sumatera Barat (`48 MB`):* Mosaic 10 tile Copernicus 30m DEM + overlay BIG 8m `DEMNAS_0715-62` (`sumbar_corridor_demnas.tif`), 7.242 jalan arteri & sungai OSM se-Sumbar (`sumbar_roads.geojson`), 1.955 *vector tiles* `sumbar_offline.pmtiles`, *hillshade* adaptif Light/Dark + 15 label kota/zona rawan offline (Padang: Lubuk Minturun, Kuranji, Limau Manis, Lubuk Kilangan; Batang Anai; Lembah Anai; Agam; Tanah Datar; Pesisir Selatan; Solok; Solok Selatan; 50 Kota; Pasaman).
+  - *Web-GIS Cartography & UI:* Perbaikan batas zoom tile (`maxzoom: 18` Satelit Esri & OSM Peta Jalan tanpa `"Map data not available"`), lebar jalan adaptif zoom + toggle overlay OSM di Legenda, HUD koordinat/zoom langsung, sorotan waypoint drone aktif, pintasan keyboard HITL (`↑/↓`, `C`, `R`), agregasi delta Before–After, filter misi aktif di dropdown baseline, menu *overflow* mobile (`TopHeader.tsx`), token OKLCH, dan animasi modal `150ms`.
+  - *Setup Dataset Training Siap Colab:* Struktur `data/training_datasets/AEROGUARD_GALODO/` + skrip `scripts/setup_training_datasets.py` (`--init`, `--download-gvlm-sample`, `--download-kaggle`, `--verify`) + 30 pasangan citra-masker nyata GVLM Landslide siap unggah ke Google Drive.
 
 ---
 
@@ -74,3 +80,32 @@
 ## Fase 4 — Aktivasi Hardware Fisik & Validasi Lapangan (Pasca Pengadaan Shopee)
 
 - [ ] **Task 18:** Setup fisik RPi 5 + Hailo AI HAT+ (`scripts/setup_rpi.sh`), verifikasi `hailortcli` + `INFERENCE_BACKEND=hailo`, kalibrasi kamera drone (*chessboard*), akuisisi 300–500 keyframe lokal `Sumbar-Galodo-UAV`, *re-run* NB-03..05, **Uji Metrologi Target Terpal $4\text{m}\times 4\text{m}$** (40m/70m/100m), dan **Uji Blank-Spot 6 Jam** — *Verify:* `python scripts/benchmark_edge.py --backend hailo --frames 200`
+
+---
+
+## Fase 5 — Production Hardening & Data Validity Remediation (Audit 2026-12-10)
+
+- [x] **Task P1 (Data/ML):** Perbaikan korupsi label masker `uav_landslide` (`>= 128 -> 3`), anti-leakage `infer_location_id()` & subfolder stem, `recommended_class_weights` train-only, serta validasi citra/masker di NB-01..05 — *Verify:* `.venv\Scripts\python.exe -m pytest tests/unit/test_dataset_mapper.py -v` *(16/16 passed)*
+- [x] **Task P2 (ML/Edge):** Paritas train–serve CLAHE-LAB, simpan `enable_clahe` ke `model_manifest.json`, pisahkan kalibrasi NB-05 dari `train`, random seed penuh + `onnx.checker`, serta guard rank 3D/4D `HailoInferenceEngine` & cleanup resource `EdgePipeline` — *Verify:* `.venv\Scripts\python.exe -m pytest tests/unit/test_inference_hal.py tests/unit/test_calibration_ece.py -v` *(13/13 passed)*
+- [x] **Task P3 (Backend/Security):** Lengkapi `backend/requirements-api.txt`, proteksi seluruh endpoint baca/ekspor dengan `require_operator`, wajibkan `OPERATOR_PIN` di `rpi_field`/`0.0.0.0`, expiry cookie sesi, rate limit `/auth/login`, dan nonaktifkan `/docs` di `rpi_field` — *Verify:* `.venv\Scripts\python.exe -m pytest tests/integration/test_api_contracts.py tests/unit/test_auth_security.py -v` *(13/13 passed)*
+- [x] **Task P4 (Backend/I-O):** Streaming ZIP `export_active_learning_zip` (`SpooledTemporaryFile`), `threading.Lock` cache `gis.py`, threadpool + disk check `upload_drone_mission`, dan sanitasi CSV Formula Injection + `Content-Disposition` — *Verify:* `.venv\Scripts\python.exe -m pytest tests/integration/test_reviews_and_pdf.py tests/integration/test_api_contracts.py -v` *(10/10 passed)*
+- [x] **Task P5 (Backend/Clean Code):** Ekstraksi cleanup `mission_service.py`, `response_model` lengkap (`SimulatePairResponse`, `DeleteSimulationsResponse`, `DeleteMissionResponse`), paginasi `delete_all_simulation_missions`, dan unit test `backend/` — *Verify:* `.venv\Scripts\python.exe -m pytest tests/ -v` *(89/89 passed)*
+- [x] **Task P6 (Frontend/Correctness):** Perbaiki Rules of Hooks & baseline bug `BeforeAfterPage.tsx`, tambah `ErrorBoundary`, tambah validasi runtime `Zod` di `client.ts`, serta `withCredentials`/timeout pada upload & download — *Verify:* `cd frontend; npx vitest run; npx tsc --noEmit` *(11/11 passed, 0 TS errors)*
+- [x] **Task P7 (Frontend/UX & A11y):** Race guard `MissionMapPage.tsx`, setup ESLint (`react-hooks`, `jsx-a11y`), perbaiki kontras WCAG 2.1 AA, target sentuh `>= 44px`, dan validasi inline upload — *Verify:* `cd frontend; npm run lint; npx tsc --noEmit; npx vitest run` *(0 lint errors, 11/11 passed)*
+- [x] **Task P8 (Frontend/Refactor):** Sentralisasi utilitas duplikat (`formatters.ts`), `rAF` throttling zoom + `map.on("error")` di `OfflineHazardMap.tsx`, dan build produksi `frontend/dist/` — *Verify:* `cd frontend; npm run lint; npx tsc --noEmit; npx vitest run; npm run build` *(Sukses)*
+
+### Checkpoint 6 — Production-Ready (Pasca-Remediasi Software & Data Pipeline)
+- [x] Seluruh test Python (**89/89** `pytest`) & Frontend (**11/11** `vitest`, **0 error** `eslint` & `tsc`, `vite build` sukses) lulus 100%
+- [ ] Pelatihan model di Google Colab Pro (`NB-01..05`) & substitusi *drop-in* `galodo_seg.onnx`/`.hef` (dikerjakan oleh pengguna pada Task 14)
+
+---
+
+## Fase 6 — Optimasi Offline Topo, Audit >95, README Lengkap & Rilis GitHub
+
+- [x] **Task R1:** Optimasi performa *Offline Topo* (disk tile cache persisten DEMNAS hillshade di `backend/app/routers/gis.py` + optimasi zoom-filtering/layer `sumbar_roads.geojson` & `pmtiles` di `OfflineHazardMap.tsx`) — *Verify:* `pytest tests/integration/test_api_contracts.py -v` & `cd frontend; npx vitest run`
+- [x] **Task R2:** Audit & perbaikan skor >95 (hilangkan 1 warning ESLint `BeforeAfterPage.tsx`, `npm run lint -- --max-warnings=0`, `tsc --noEmit`, `vitest`, `vite build`, `pytest`) — *Verify:* `cd frontend; npm run lint -- --max-warnings=0; npx tsc --noEmit; npx vitest run; npm run build`
+- [x] **Task R3:** Susun ulang `README.md` lengkap (Siapa/Apa/Mengapa, Permasalahan, Penelitian Terdahulu, Solusi, Metode 4-Lapisan, Data & Dataset, Tech Stack, Cara Penggunaan Laptop/Colab/RPi 5, Limitasi & Roadmap)
+- [x] **Task R4:** Jalankan `graphify update .`, buat repo GitHub `MAHEZANOVRAYUDA/aeroguard-galodo`, commit bersih & `git push -u origin main` — *Verify:* `gh repo view MAHEZANOVRAYUDA/aeroguard-galodo`
+
+### Checkpoint 7 — Rilis & Audit >95
+- [x] *Offline Topo* ringan & responsif, lint 0 warning, seluruh test hijau, README lengkap, `graphify` sinkron, dan repo GitHub aktif.

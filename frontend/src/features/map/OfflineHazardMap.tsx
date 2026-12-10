@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import { Protocol } from "pmtiles";
 import { ChevronDown, ChevronUp, Layers, LocateFixed, ShieldAlert } from "lucide-react";
 import {
   HAZARD_CLASSES,
@@ -10,265 +9,20 @@ import {
   type GeoJsonFeatureCollection,
   type KeyframeItem,
 } from "../../entities/mission/types";
-
-const LEMBAH_ANAI_CENTER: [number, number] = [100.3419, -0.4782];
-const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-
-const ACTIVE_HAZARD_FILTERS = HAZARD_CLASSES.filter((c) => c.key !== "normal_water");
-
-let pmtilesProtocolRegistered = false;
-function ensurePmtilesProtocol(): void {
-  if (pmtilesProtocolRegistered) return;
-  try {
-    const protocol = new Protocol();
-    maplibregl.addProtocol("pmtiles", protocol.tile);
-    pmtilesProtocolRegistered = true;
-  } catch {
-    // Safe fallback if protocol already registered in hot-reload
-  }
-}
-
-function buildSumbarReferenceGrid(): GeoJSON.FeatureCollection {
-  const features: GeoJSON.Feature[] = [];
-  for (let lon = 100.28; lon <= 100.44; lon += 0.002) {
-    features.push({
-      type: "Feature",
-      properties: {},
-      geometry: {
-        type: "LineString",
-        coordinates: [
-          [Number(lon.toFixed(4)), -0.55],
-          [Number(lon.toFixed(4)), -0.42],
-        ],
-      },
-    });
-  }
-  for (let lat = -0.55; lat <= -0.42; lat += 0.002) {
-    features.push({
-      type: "Feature",
-      properties: {},
-      geometry: {
-        type: "LineString",
-        coordinates: [
-          [100.28, Number(lat.toFixed(4))],
-          [100.44, Number(lat.toFixed(4))],
-        ],
-      },
-    });
-  }
-  return { type: "FeatureCollection", features };
-}
-
-type BasemapMode = "offline" | "street" | "satellite";
-
-function buildMapStyle(
-  isDark: boolean,
-  pmtilesUrl: string | null,
-  basemapMode: BasemapMode,
-  corridorBbox: number[]
-): maplibregl.StyleSpecification {
-  const [minLon, minLat, maxLon, maxLat] =
-    corridorBbox.length === 4 ? corridorBbox : [100.28, -0.55, 100.44, -0.42];
-
-  const sources: maplibregl.StyleSpecification["sources"] = {
-    "offline-demnas": {
-      type: "image",
-      url: "/api/v1/gis/demnas-hillshade.png",
-      coordinates: [
-        [minLon, maxLat],
-        [maxLon, maxLat],
-        [maxLon, minLat],
-        [minLon, minLat],
-      ],
-    },
-    "offline-grid": {
-      type: "geojson",
-      data: buildSumbarReferenceGrid(),
-    },
-  };
-
-  const layers: maplibregl.LayerSpecification[] = [
-    {
-      id: "offline-background",
-      type: "background",
-      paint: {
-        "background-color": isDark ? "#0D1726" : "#E8EEF5",
-      },
-    },
-    {
-      id: "offline-demnas-layer",
-      type: "raster",
-      source: "offline-demnas",
-      paint: {
-        "raster-opacity": isDark ? 0.88 : 0.76,
-        "raster-fade-duration": 0,
-      },
-    },
-    {
-      id: "offline-grid-lines",
-      type: "line",
-      source: "offline-grid",
-      paint: {
-        "line-color": isDark ? "rgba(148, 163, 184, 0.12)" : "rgba(71, 85, 105, 0.14)",
-        "line-width": 0.75,
-      },
-    },
-  ];
-
-  if (basemapMode === "street") {
-    sources["online-street"] = {
-      type: "raster",
-      tiles: [
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-      ],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: "Tiles © Esri — World Street Map",
-    };
-    layers.push({
-      id: "online-street-layer",
-      type: "raster",
-      source: "online-street",
-      paint: {
-        "raster-opacity": isDark ? 0.85 : 0.96,
-      },
-    });
-  } else if (basemapMode === "satellite") {
-    sources["online-satellite"] = {
-      type: "raster",
-      tiles: [
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      ],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: "Tiles © Esri — World Imagery",
-    };
-    layers.push({
-      id: "online-satellite-layer",
-      type: "raster",
-      source: "online-satellite",
-      paint: {
-        "raster-opacity": 0.95,
-      },
-    });
-  }
-
-  if (pmtilesUrl && basemapMode === "offline") {
-    const absUrl = `${window.location.origin}${pmtilesUrl}`;
-    sources["sumbar-pmtiles"] = {
-      type: "vector",
-      url: `pmtiles://${absUrl}`,
-    };
-    layers.push(
-      {
-        id: "pmtiles-water",
-        type: "fill",
-        source: "sumbar-pmtiles",
-        "source-layer": "water",
-        paint: { "fill-color": isDark ? "#0C2D48" : "#93C5FD", "fill-opacity": 0.65 },
-      },
-      {
-        id: "pmtiles-buildings",
-        type: "fill",
-        source: "sumbar-pmtiles",
-        "source-layer": "buildings",
-        paint: {
-          "fill-color": isDark ? "#1E293B" : "#CBD5E1",
-          "fill-outline-color": isDark ? "#334155" : "#94A3B8",
-          "fill-opacity": 0.72,
-        },
-      },
-      {
-        id: "pmtiles-roads",
-        type: "line",
-        source: "sumbar-pmtiles",
-        "source-layer": "roads",
-        paint: { "line-color": isDark ? "#475569" : "#64748B", "line-width": 1.4 },
-      }
-    );
-  }
-
-  return { version: 8, sources, layers };
-}
-
-function buildFlightPathGeoJson(keyframes: KeyframeItem[]): GeoJSON.FeatureCollection {
-  if (keyframes.length === 0) return EMPTY_FC;
-  const features: GeoJSON.Feature[] = [];
-  if (keyframes.length >= 2) {
-    features.push({
-      type: "Feature",
-      properties: { kind: "track" },
-      geometry: {
-        type: "LineString",
-        coordinates: keyframes.map((kf) => [kf.lon, kf.lat]),
-      },
-    });
-  }
-  for (const kf of keyframes) {
-    features.push({
-      type: "Feature",
-      properties: { kind: "waypoint", frame_id: kf.frame_id, alt_agl: kf.alt_agl },
-      geometry: {
-        type: "Point",
-        coordinates: [kf.lon, kf.lat],
-      },
-    });
-  }
-  return { type: "FeatureCollection", features };
-}
-
-function computeGeoJsonBounds(
-  features: GeoJsonFeature[],
-  keyframes: KeyframeItem[]
-): maplibregl.LngLatBoundsLike | null {
-  let minLon = Infinity;
-  let minLat = Infinity;
-  let maxLon = -Infinity;
-  let maxLat = -Infinity;
-
-  for (const f of features) {
-    for (const ring of f.geometry.coordinates) {
-      for (const [lon, lat] of ring) {
-        if (lon < minLon) minLon = lon;
-        if (lon > maxLon) maxLon = lon;
-        if (lat < minLat) minLat = lat;
-        if (lat > maxLat) maxLat = lat;
-      }
-    }
-  }
-  for (const kf of keyframes) {
-    if (kf.lon < minLon) minLon = kf.lon;
-    if (kf.lon > maxLon) maxLon = kf.lon;
-    if (kf.lat < minLat) minLat = kf.lat;
-    if (kf.lat > maxLat) maxLat = kf.lat;
-  }
-
-  if (!Number.isFinite(minLon) || !Number.isFinite(minLat)) return null;
-  if (maxLon - minLon < 0.0006) {
-    minLon -= 0.0003;
-    maxLon += 0.0003;
-  }
-  if (maxLat - minLat < 0.0006) {
-    minLat -= 0.0003;
-    maxLat += 0.0003;
-  }
-  return [
-    [minLon, minLat],
-    [maxLon, maxLat],
-  ];
-}
-
-function computeFeatureCenter(feature: GeoJsonFeature): [number, number] | null {
-  const ring = feature.geometry.coordinates?.[0];
-  if (!ring || ring.length === 0) return null;
-  let sumLon = 0;
-  let sumLat = 0;
-  for (const [lon, lat] of ring) {
-    sumLon += lon;
-    sumLat += lat;
-  }
-  return [sumLon / ring.length, sumLat / ring.length];
-}
+import {
+  ACTIVE_HAZARD_FILTERS,
+  buildFlightPathGeoJson,
+  buildMapStyle,
+  computeFeatureCenter,
+  computeGeoJsonBounds,
+  DEFAULT_CORRIDOR_BBOX,
+  EMPTY_FC,
+  ensurePmtilesProtocol,
+  LEMBAH_ANAI_CENTER,
+  SUMBAR_HAZARD_REGIONS,
+  SUMBAR_OFFLINE_LABELS,
+  type BasemapMode,
+} from "./mapConfig";
 
 interface OfflineHazardMapProps {
   geojson: GeoJsonFeatureCollection | null;
@@ -276,6 +30,7 @@ interface OfflineHazardMapProps {
   roadsGeoJson?: GeoJSON.FeatureCollection | null;
   basemapInfo?: BasemapInfo | null;
   selectedPolyId: string | null;
+  selectedFrameId?: string | null;
   visibleClasses: Record<string, boolean>;
   isDark: boolean;
   onToggleClass: (classKey: string) => void;
@@ -288,6 +43,7 @@ export function OfflineHazardMap({
   roadsGeoJson = null,
   basemapInfo = null,
   selectedPolyId,
+  selectedFrameId = null,
   visibleClasses,
   isDark,
   onToggleClass,
@@ -299,6 +55,7 @@ export function OfflineHazardMap({
   const roadsRef = useRef<GeoJSON.FeatureCollection | null>(roadsGeoJson);
   const keyframesRef = useRef<KeyframeItem[]>(keyframes);
   const selectedPolyIdRef = useRef<string | null>(selectedPolyId);
+  const selectedFrameIdRef = useRef<string | null>(selectedFrameId);
   const visibleClassesRef = useRef<Record<string, boolean>>(visibleClasses);
   const onSelectRef = useRef(onSelectFeature);
   const lastFittedMissionIdRef = useRef<string | null>(null);
@@ -306,15 +63,24 @@ export function OfflineHazardMap({
 
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [basemapMode, setBasemapMode] = useState<BasemapMode>("offline");
+  const [showOsmOverlay, setShowOsmOverlay] = useState<boolean>(true);
   const [legendExpanded, setLegendExpanded] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
   );
   const [hoverInfo, setHoverInfo] = useState<string | null>(null);
+  const [cursorCoords, setCursorCoords] = useState<{ lat: number; lon: number; zoom: number } | null>(
+    null
+  );
+  const basemapModeRef = useRef<BasemapMode>(basemapMode);
+  const showOsmOverlayRef = useRef<boolean>(showOsmOverlay);
+  basemapModeRef.current = basemapMode;
+  showOsmOverlayRef.current = showOsmOverlay;
 
   geojsonRef.current = geojson;
   roadsRef.current = roadsGeoJson;
   keyframesRef.current = keyframes;
   selectedPolyIdRef.current = selectedPolyId;
+  selectedFrameIdRef.current = selectedFrameId;
   visibleClassesRef.current = visibleClasses;
   onSelectRef.current = onSelectFeature;
 
@@ -325,15 +91,27 @@ export function OfflineHazardMap({
   );
 
   const pmtilesUrl = basemapInfo?.pmtiles_available ? basemapInfo.pmtiles_url : null;
-  const corridorBbox = basemapInfo?.corridor_bbox ?? [100.28, -0.55, 100.44, -0.42];
-  const bboxKey = corridorBbox.join(",");
+  const pmtilesUrlRef = useRef<string | null>(pmtilesUrl);
+  pmtilesUrlRef.current = pmtilesUrl;
+  const bboxKey = (basemapInfo?.corridor_bbox ?? DEFAULT_CORRIDOR_BBOX).join(",");
+  const corridorBbox = useMemo(
+    () => (basemapInfo?.corridor_bbox?.length === 4 ? basemapInfo.corridor_bbox : DEFAULT_CORRIDOR_BBOX),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bboxKey]
+  );
 
   const ensureOverlayLayers = useCallback(
     (map: maplibregl.Map, darkMode: boolean) => {
+      const osmMinZoom =
+        basemapModeRef.current === "offline" ? (pmtilesUrlRef.current ? 11 : 9) : 12;
+      const osmVisibility = showOsmOverlayRef.current ? "visible" : "none";
+
       if (!map.getSource("offline-corridor")) {
         map.addSource("offline-corridor", {
           type: "geojson",
           data: roadsRef.current ?? EMPTY_FC,
+          buffer: 32,
+          tolerance: 0.5,
         });
       }
       if (!map.getLayer("corridor-waterways")) {
@@ -341,11 +119,23 @@ export function OfflineHazardMap({
           id: "corridor-waterways",
           type: "line",
           source: "offline-corridor",
+          minzoom: osmMinZoom,
           filter: ["has", "waterway"],
+          layout: { visibility: osmVisibility, "line-cap": "round", "line-join": "round" },
           paint: {
             "line-color": darkMode ? "#0EA5E9" : "#0284C7",
-            "line-width": ["match", ["get", "waterway"], "river", 3.8, 2.0],
-            "line-opacity": 0.72,
+            "line-width": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              8,
+              ["match", ["get", "waterway"], "river", 1.1, 0.5],
+              12,
+              ["match", ["get", "waterway"], "river", 2.4, 1.2],
+              16,
+              ["match", ["get", "waterway"], "river", 4.0, 2.0],
+            ],
+            "line-opacity": basemapModeRef.current === "offline" ? 0.78 : 0.65,
           },
         });
       }
@@ -354,10 +144,44 @@ export function OfflineHazardMap({
           id: "corridor-roads-casing",
           type: "line",
           source: "offline-corridor",
+          minzoom: osmMinZoom,
           filter: ["has", "highway"],
+          layout: { visibility: osmVisibility, "line-cap": "round", "line-join": "round" },
           paint: {
             "line-color": darkMode ? "#0F172A" : "#334155",
-            "line-width": ["match", ["get", "highway"], "primary", 6.5, "trunk", 6.5, "secondary", 4.5, 2.8],
+            "line-width": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              8,
+              ["match", ["get", "highway"], ["motorway", "trunk", "primary"], 1.8, 0.8],
+              12,
+              [
+                "match",
+                ["get", "highway"],
+                ["motorway", "motorway_link"],
+                4.2,
+                ["primary", "primary_link", "trunk", "trunk_link"],
+                3.6,
+                ["secondary", "secondary_link"],
+                2.6,
+                1.8,
+              ],
+              16,
+              [
+                "match",
+                ["get", "highway"],
+                ["motorway", "motorway_link"],
+                7.2,
+                ["primary", "primary_link", "trunk", "trunk_link"],
+                6.2,
+                ["secondary", "secondary_link"],
+                4.6,
+                ["tertiary", "tertiary_link"],
+                3.6,
+                2.6,
+              ],
+            ],
           },
         });
       }
@@ -366,18 +190,54 @@ export function OfflineHazardMap({
           id: "corridor-roads-line",
           type: "line",
           source: "offline-corridor",
+          minzoom: osmMinZoom,
           filter: ["has", "highway"],
+          layout: { visibility: osmVisibility, "line-cap": "round", "line-join": "round" },
           paint: {
             "line-color": [
               "match",
               ["get", "highway"],
-              ["primary", "trunk"],
+              ["motorway", "motorway_link"],
+              darkMode ? "#FB923C" : "#EA580C",
+              ["primary", "primary_link", "trunk", "trunk_link"],
               darkMode ? "#F59E0B" : "#D97706",
-              "secondary",
+              ["secondary", "secondary_link", "tertiary", "tertiary_link"],
               darkMode ? "#CBD5E1" : "#64748B",
               darkMode ? "#64748B" : "#94A3B8",
             ],
-            "line-width": ["match", ["get", "highway"], "primary", 4.0, "trunk", 4.0, "secondary", 2.6, 1.6],
+            "line-width": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              8,
+              ["match", ["get", "highway"], ["motorway", "trunk", "primary"], 1.1, 0.45],
+              12,
+              [
+                "match",
+                ["get", "highway"],
+                ["motorway", "motorway_link"],
+                2.8,
+                ["primary", "primary_link", "trunk", "trunk_link"],
+                2.3,
+                ["secondary", "secondary_link"],
+                1.6,
+                1.0,
+              ],
+              16,
+              [
+                "match",
+                ["get", "highway"],
+                ["motorway", "motorway_link"],
+                4.6,
+                ["primary", "primary_link", "trunk", "trunk_link"],
+                4.0,
+                ["secondary", "secondary_link"],
+                2.8,
+                ["tertiary", "tertiary_link"],
+                2.2,
+                1.6,
+              ],
+            ],
           },
         });
       }
@@ -385,7 +245,7 @@ export function OfflineHazardMap({
       if (!map.getSource("flight-path")) {
         map.addSource("flight-path", {
           type: "geojson",
-          data: buildFlightPathGeoJson(keyframesRef.current),
+          data: buildFlightPathGeoJson(keyframesRef.current, selectedFrameIdRef.current),
         });
       }
       if (!map.getLayer("flight-track-line")) {
@@ -408,9 +268,9 @@ export function OfflineHazardMap({
           source: "flight-path",
           filter: ["==", ["get", "kind"], "waypoint"],
           paint: {
-            "circle-radius": 4.5,
-            "circle-color": "#14B8A6",
-            "circle-stroke-width": 1.5,
+            "circle-radius": ["case", ["==", ["get", "is_active"], true], 7.5, 4.5],
+            "circle-color": ["case", ["==", ["get", "is_active"], true], "#38BDF8", "#14B8A6"],
+            "circle-stroke-width": ["case", ["==", ["get", "is_active"], true], 2.5, 1.5],
             "circle-stroke-color": darkMode ? "#0B1220" : "#FFFFFF",
           },
         });
@@ -460,7 +320,14 @@ export function OfflineHazardMap({
               HAZARD_COLOR_MAP.normal_water,
               "#64748B",
             ],
-            "fill-opacity": ["case", ["==", ["get", "is_selected"], true], 0.8, 0.52],
+            "fill-opacity": [
+              "case",
+              ["==", ["get", "review_status"], "rejected"],
+              0.16,
+              ["==", ["get", "is_selected"], true],
+              0.82,
+              0.54,
+            ],
           },
         });
       }
@@ -474,6 +341,10 @@ export function OfflineHazardMap({
               "case",
               ["==", ["get", "is_selected"], true],
               "#38BDF8",
+              ["==", ["get", "review_status"], "confirmed"],
+              "#15803D",
+              ["==", ["get", "review_status"], "rejected"],
+              "#94A3B8",
               ["==", ["get", "intersects_road"], true],
               "#C084FC",
               "#FFFFFF",
@@ -482,6 +353,8 @@ export function OfflineHazardMap({
               "case",
               ["==", ["get", "is_selected"], true],
               3.5,
+              ["==", ["get", "review_status"], "confirmed"],
+              2.6,
               ["==", ["get", "intersects_road"], true],
               2.2,
               1.2,
@@ -522,6 +395,8 @@ export function OfflineHazardMap({
       style: buildMapStyle(isDark, pmtilesUrl, basemapMode, corridorBbox),
       center: LEMBAH_ANAI_CENTER,
       zoom: 16,
+      minZoom: 7,
+      maxZoom: 18.5,
       attributionControl: false,
     });
 
@@ -578,14 +453,43 @@ export function OfflineHazardMap({
       setHoverInfo(null);
     });
 
+    // Live cartographic coordinate & zoom HUD (throttled cleanly via rAF)
+    let hudRaf = 0;
+    map.on("mousemove", (ev) => {
+      if (hudRaf) return;
+      hudRaf = window.requestAnimationFrame(() => {
+        hudRaf = 0;
+        setCursorCoords({
+          lat: ev.lngLat.lat,
+          lon: ev.lngLat.lng,
+          zoom: map.getZoom(),
+        });
+      });
+    });
+    map.on("zoom", () => {
+      if (hudRaf) return;
+      hudRaf = window.requestAnimationFrame(() => {
+        hudRaf = 0;
+        setCursorCoords((prev) =>
+          prev
+            ? { ...prev, zoom: map.getZoom() }
+            : { lat: LEMBAH_ANAI_CENTER[1], lon: LEMBAH_ANAI_CENTER[0], zoom: map.getZoom() }
+        );
+      });
+    });
+    map.on("error", (ev) => {
+      console.warn("MapLibre tile/style warning:", ev?.error?.message ?? ev);
+    });
+
     mapRef.current = map;
     lastFittedMissionIdRef.current = null;
     return () => {
+      if (hudRaf) window.cancelAnimationFrame(hudRaf);
       map.remove();
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bboxKey]);
+  }, []);
 
   // Smoothly swap basemap/theme style WITHOUT resetting zoom/pan or destroying MapLibre
   const firstStyleRenderRef = useRef(true);
@@ -604,8 +508,67 @@ export function OfflineHazardMap({
     map.once("style.load", () => {
       ensureOverlayLayers(map, isDark);
     });
-    map.setStyle(nextStyle);
+    map.setStyle(nextStyle, { diff: false });
   }, [isDark, basemapMode, pmtilesUrl, corridorBbox, ensureOverlayLayers]);
+
+  // Render clean offline city/hotspot labels only in Offline Topo mode (no glyphs PBF required)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || basemapMode !== "offline") return;
+
+    const created: { marker: maplibregl.Marker; el: HTMLDivElement; major: boolean }[] = [];
+    for (const item of SUMBAR_OFFLINE_LABELS) {
+      const el = document.createElement("div");
+      el.className = "pointer-events-none select-none";
+      el.style.whiteSpace = "nowrap";
+      el.style.fontSize = item.major ? "11px" : "10px";
+      el.style.fontWeight = item.major ? "700" : "600";
+      el.style.padding = item.major ? "2px 6px" : "1px 5px";
+      el.style.borderRadius = "4px";
+      el.style.letterSpacing = "0.01em";
+      el.style.background = isDark ? "rgba(11, 18, 32, 0.78)" : "rgba(255, 255, 255, 0.85)";
+      el.style.color = isDark ? "#F1F5F9" : "#0F172A";
+      el.style.border = isDark
+        ? "1px solid rgba(148, 163, 184, 0.35)"
+        : "1px solid rgba(51, 65, 85, 0.25)";
+      el.textContent = item.name;
+
+      const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+        .setLngLat(item.coords)
+        .addTo(map);
+      created.push({ marker, el, major: Boolean(item.major) });
+    }
+
+    const syncLabelVisibility = () => {
+      const z = map.getZoom();
+      for (const entry of created) {
+        entry.el.style.display = entry.major || z >= 11 ? "block" : "none";
+      }
+    };
+    syncLabelVisibility();
+    map.on("zoomend", syncLabelVisibility);
+
+    return () => {
+      map.off("zoomend", syncLabelVisibility);
+      for (const entry of created) entry.marker.remove();
+    };
+  }, [basemapMode, isDark]);
+
+  // Toggle OSM corridor road/river layer visibility interactively without style reload
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const vis = showOsmOverlay ? "visible" : "none";
+    const applyVis = () => {
+      for (const layerId of ["corridor-waterways", "corridor-roads-casing", "corridor-roads-line"]) {
+        if (map.getLayer(layerId)) {
+          map.setLayoutProperty(layerId, "visibility", vis);
+        }
+      }
+    };
+    if (map.isStyleLoaded()) applyVis();
+    else map.once("styledata", applyVis);
+  }, [showOsmOverlay]);
 
   // Sync offline OSM corridor roads & waterways
   useEffect(() => {
@@ -619,18 +582,18 @@ export function OfflineHazardMap({
     else map.once("styledata", applyRoads);
   }, [roadsGeoJson]);
 
-  // Sync drone flight track & keyframe waypoints
+  // Sync drone flight track & keyframe waypoints (highlighting active camera position)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const flightData = buildFlightPathGeoJson(keyframes);
+    const flightData = buildFlightPathGeoJson(keyframes, selectedFrameId);
     const applyFlight = () => {
       const src = map.getSource("flight-path") as maplibregl.GeoJSONSource | undefined;
       if (src) src.setData(flightData);
     };
     if (map.isStyleLoaded()) applyFlight();
     else map.once("styledata", applyFlight);
-  }, [keyframes]);
+  }, [keyframes, selectedFrameId]);
 
   // Sync hazard polygons & auto-fit bounds ONLY when mission changes
   useEffect(() => {
@@ -682,6 +645,13 @@ export function OfflineHazardMap({
     }
   }, [filteredFeatures, keyframes]);
 
+  const handleJumpToRegion = useCallback((regionId: string) => {
+    const map = mapRef.current;
+    const region = SUMBAR_HAZARD_REGIONS.find((r) => r.id === regionId);
+    if (!map || !region) return;
+    map.flyTo({ center: region.center, zoom: region.zoom, duration: 750 });
+  }, []);
+
   // Smoothly flyTo selected polygon when user clicks an item in the right-hand list
   useEffect(() => {
     const map = mapRef.current;
@@ -725,8 +695,8 @@ export function OfflineHazardMap({
 
       {/* Disclaimer & Interactive Basemap Switcher */}
       <div className="absolute left-3 top-3 z-10 flex max-w-[calc(100%-4.5rem)] flex-col gap-1.5">
-        <div className="pointer-events-none flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-slate-950/90 px-2.5 py-1.5 text-xs font-medium text-amber-200 backdrop-blur-sm">
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+        <div className="pointer-events-none flex items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-50/95 px-2.5 py-1.5 text-xs font-medium text-amber-950 backdrop-blur-sm dark:border-amber-500/40 dark:bg-slate-950/90 dark:text-amber-200">
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           <span className="truncate">
             {geojson?.metadata.disclaimer ?? "Indikasi AI — Memerlukan Verifikasi Operator"}
           </span>
@@ -734,7 +704,7 @@ export function OfflineHazardMap({
         <div
           role="group"
           aria-label="Pilih Peta Dasar MapLibre"
-          className="inline-flex w-fit items-center gap-1 rounded-md border border-slate-700/80 bg-slate-950/90 p-1 text-[11px] backdrop-blur-sm"
+          className="inline-flex w-fit flex-wrap items-center gap-1 rounded-md border border-slate-300 bg-white/95 p-1 text-xs backdrop-blur-sm dark:border-slate-700/80 dark:bg-slate-950/90"
         >
           {(
             [
@@ -747,10 +717,10 @@ export function OfflineHazardMap({
               key={mode.id}
               type="button"
               onClick={() => setBasemapMode(mode.id)}
-              className={`rounded px-2 py-1 font-medium transition ${
+              className={`min-h-[44px] rounded px-2.5 py-1 font-medium transition lg:min-h-[36px] ${
                 basemapMode === mode.id
                   ? "bg-tealaction text-white"
-                  : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                  : "text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
               }`}
             >
               {mode.label}
@@ -761,20 +731,52 @@ export function OfflineHazardMap({
             onClick={handleRecenterToMission}
             title="Fokus kembali ke lokasi poligon misi"
             aria-label="Fokus ke lokasi misi"
-            className="ml-0.5 inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-medium text-teal-300 hover:bg-slate-800"
+            className="ml-0.5 inline-flex min-h-[44px] items-center gap-1 rounded border border-slate-300 bg-slate-100 px-2.5 py-1 font-medium text-teal-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-300 dark:hover:bg-slate-800 lg:min-h-[36px]"
           >
-            <LocateFixed className="h-3 w-3" aria-hidden="true" />
+            <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Fokus Misi</span>
           </button>
+          <select
+            aria-label="Lompat ke Wilayah Rawan Bencana Sumatera Barat"
+            defaultValue=""
+            onChange={(e) => {
+              if (e.target.value) {
+                handleJumpToRegion(e.target.value);
+              }
+            }}
+            className="min-h-[44px] max-w-[200px] rounded border border-slate-300 bg-slate-100 px-2 py-1 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 lg:min-h-[36px]"
+          >
+            <option value="">Wilayah Rawan Sumbar...</option>
+            {SUMBAR_HAZARD_REGIONS.map((reg) => (
+              <option key={reg.id} value={reg.id}>
+                {reg.label}
+              </option>
+            ))}
+          </select>
         </div>
+        {basemapMode !== "offline" &&
+        typeof navigator !== "undefined" &&
+        navigator.onLine === false ? (
+          <div className="w-fit rounded-md border border-amber-500/50 bg-amber-50/95 px-2.5 py-1 text-xs font-medium text-amber-900 dark:bg-slate-950/90 dark:text-amber-200">
+            Perangkat sedang offline — beralihlah ke &ldquo;Offline Topo&rdquo; bila tile tidak muncul.
+          </div>
+        ) : null}
       </div>
 
-      {/* Live Hover Inspection Pill (Road/River/Zone name without cluttering canvas) */}
-      {hoverInfo ? (
-        <div className="pointer-events-none absolute bottom-10 left-3 z-10 max-w-[280px] truncate rounded-md border border-slate-600/80 bg-slate-950/90 px-2.5 py-1 text-[11px] font-medium text-slate-100 backdrop-blur-sm">
-          {hoverInfo}
-        </div>
-      ) : null}
+      {/* Live Hover Inspection Pill + Cartographic Coordinate/Zoom HUD (clear of ScaleControl & Attribution) */}
+      <div className="pointer-events-none absolute bottom-20 left-3 z-10 flex flex-col gap-1">
+        {hoverInfo ? (
+          <div className="max-w-[300px] truncate rounded-md border border-slate-300 bg-white/95 px-2.5 py-1 text-xs font-medium text-slate-900 backdrop-blur-sm dark:border-slate-600/80 dark:bg-slate-950/90 dark:text-slate-100">
+            {hoverInfo}
+          </div>
+        ) : null}
+        {cursorCoords ? (
+          <div className="hidden w-fit rounded-md border border-slate-300/80 bg-white/90 px-2 py-0.5 font-mono text-[11px] tabular-nums text-slate-700 backdrop-blur-sm dark:border-slate-700/80 dark:bg-slate-950/85 dark:text-slate-300 sm:block">
+            {cursorCoords.lat.toFixed(5)}°, {cursorCoords.lon.toFixed(5)}° · Z{" "}
+            {cursorCoords.zoom.toFixed(1)} · UTM 47S
+          </div>
+        ) : null}
+      </div>
 
       {/* Floating Collapsible Layer & Map Reference Legend */}
       <aside
@@ -804,7 +806,7 @@ export function OfflineHazardMap({
               {ACTIVE_HAZARD_FILTERS.map((cls) => (
                 <label
                   key={cls.key}
-                  className="flex min-h-[28px] cursor-pointer items-center gap-2 rounded px-1 text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/60"
+                  className="flex min-h-[36px] cursor-pointer items-center gap-2 rounded px-1 text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/60 lg:min-h-[28px]"
                 >
                   <input
                     type="checkbox"
@@ -823,6 +825,15 @@ export function OfflineHazardMap({
             </div>
 
             <div className="mt-2 border-t border-slate-200 pt-2 text-[11px] text-slate-600 dark:border-posko-border dark:text-slate-400">
+              <label className="mb-1 flex min-h-[32px] cursor-pointer items-center gap-2 rounded px-1 text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/60 lg:min-h-[26px]">
+                <input
+                  type="checkbox"
+                  checked={showOsmOverlay}
+                  onChange={() => setShowOsmOverlay((prev) => !prev)}
+                  className="h-3.5 w-3.5 rounded border-slate-400 accent-teal-700"
+                />
+                <span className="truncate font-medium">Overlay Jalan & Sungai OSM</span>
+              </label>
               <div className="flex items-center gap-2 py-0.5">
                 <span className="inline-block h-1 w-4 rounded bg-amber-500" aria-hidden="true" />
                 <span>Jalan Utama / Nasional</span>

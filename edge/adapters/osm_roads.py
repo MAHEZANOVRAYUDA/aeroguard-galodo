@@ -27,10 +27,35 @@ def _project_wgs84_to_utm(geom: BaseGeometry) -> BaseGeometry:
     return shapely_transform_coords(geom, _fn)
 
 
+ROAD_HIGHWAY_PRIORITY: dict[str, int] = {
+    "motorway": 100,
+    "motorway_link": 95,
+    "trunk": 90,
+    "trunk_link": 85,
+    "primary": 80,
+    "primary_link": 75,
+    "secondary": 70,
+    "secondary_link": 65,
+    "tertiary": 60,
+    "tertiary_link": 55,
+    "unclassified": 40,
+    "residential": 30,
+    "living_street": 20,
+    "service": 15,
+    "track": 10,
+}
+
+NON_VEHICLE_HIGHWAYS: frozenset[str] = frozenset(
+    {"footway", "steps", "path", "pedestrian", "cycleway", "bridleway", "corridor"}
+)
+
+
 @dataclass(frozen=True)
 class _RoadFeature:
     name: str
     geometry_utm: BaseGeometry
+    priority: int
+    has_explicit_name: bool
 
 
 class OsmRoadNetworkAdapter(RoadNetworkPort):
@@ -54,7 +79,10 @@ class OsmRoadNetworkAdapter(RoadNetworkPort):
         for feature in raw.get("features", []):
             props = feature.get("properties") or {}
             # Skip non-road features (e.g., waterway reference lines stored in corridor vector file)
-            if props.get("waterway") and not props.get("highway"):
+            highway_type = str(props.get("highway") or "").lower()
+            if props.get("waterway") and not highway_type:
+                continue
+            if highway_type in NON_VEHICLE_HIGHWAYS:
                 continue
             geom_dict = feature.get("geometry")
             if not geom_dict:
@@ -62,15 +90,19 @@ class OsmRoadNetworkAdapter(RoadNetworkPort):
             geom_wgs84 = shape(geom_dict)
             if geom_wgs84.is_empty:
                 continue
-            name = (
-                props.get("name")
-                or props.get("ref")
-                or props.get("highway")
-                or "Ruas Jalan Tanpa Nama"
-            )
+            explicit_name = props.get("name") or props.get("ref")
+            name = explicit_name or highway_type or "Ruas Jalan Tanpa Nama"
+            priority = ROAD_HIGHWAY_PRIORITY.get(highway_type, 25)
             geom_utm = _project_wgs84_to_utm(geom_wgs84)
             buffered = geom_utm.buffer(self._road_buffer_m) if self._road_buffer_m > 0 else geom_utm
-            self._roads.append(_RoadFeature(name=str(name), geometry_utm=buffered))
+            self._roads.append(
+                _RoadFeature(
+                    name=str(name),
+                    geometry_utm=buffered,
+                    priority=priority,
+                    has_explicit_name=bool(explicit_name),
+                )
+            )
 
         if self._roads:
             self._tree = STRtree([r.geometry_utm for r in self._roads])
@@ -88,7 +120,11 @@ class OsmRoadNetworkAdapter(RoadNetworkPort):
             poly_utm = poly_utm.buffer(0)
 
         candidate_indices = self._tree.query(poly_utm, predicate="intersects")
-        for idx in candidate_indices:
-            return True, self._roads[int(idx)].name
+        if len(candidate_indices) > 0:
+            best = max(
+                (self._roads[int(idx)] for idx in candidate_indices),
+                key=lambda r: (r.priority, r.has_explicit_name, r.name),
+            )
+            return True, best.name
 
         return False, None

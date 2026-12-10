@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Eye, Layers, SlidersHorizontal } from "lucide-react";
 import type {
   ChangePairItem,
@@ -29,6 +29,7 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
   const [imageLayer, setImageLayer] = useState<"overlay" | "raw">("overlay");
   const [isLoading, setIsLoading] = useState(false);
   const [errorProblem, setErrorProblem] = useState<ProblemDetail | null>(null);
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef(false);
   const lastCurrentMissionRef = useRef<string | null>(null);
@@ -41,7 +42,8 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
     lastCurrentMissionRef.current = currentMissionId;
 
     setBaselineId((prev) => {
-      const stillValid = prev && missions.some((m) => m.mission_id === prev);
+      const stillValid =
+        prev && prev !== currentMissionId && missions.some((m) => m.mission_id === prev);
       if (!currentChanged && stillValid) {
         return prev;
       }
@@ -58,11 +60,12 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
   }, [currentMissionId, missions]);
 
   useEffect(() => {
-    if (!currentMissionId || !baselineId) return;
+    if (!currentMissionId || !baselineId || missions.length < 2) return;
     const controller = new AbortController();
     let cancelled = false;
     setIsLoading(true);
     setErrorProblem(null);
+    setImageLoadFailed(false);
 
     apiClient
       .getMissionChanges(currentMissionId, baselineId, controller.signal)
@@ -96,7 +99,7 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
       cancelled = true;
       controller.abort();
     };
-  }, [currentMissionId, baselineId, retryNonce]);
+  }, [currentMissionId, baselineId, missions.length, retryNonce]);
 
   const updateSplitFromClientX = (clientX: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -105,15 +108,44 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
     setSplitPct(Math.round(pct));
   };
 
-  if (!currentMissionId || missions.length === 0) {
+  const activePair: ChangePairItem | undefined = changes?.pairs[selectedPairIdx];
+
+  // Aggregate contours by change_type so duplicate labels ("Longsor Baru" x2) merge cleanly
+  const aggregatedDeltas = useMemo(() => {
+    if (!activePair) return [];
+    const grouped = new Map<
+      string,
+      { change_type: string; count: number; area_m2: number; pixel_count: number; area_ratio: number }
+    >();
+    for (const d of activePair.deltas) {
+      const existing = grouped.get(d.change_type);
+      if (existing) {
+        existing.count += 1;
+        existing.area_m2 += d.area_m2 ?? 0;
+        existing.pixel_count += d.pixel_count;
+        existing.area_ratio += d.area_ratio;
+      } else {
+        grouped.set(d.change_type, {
+          change_type: d.change_type,
+          count: 1,
+          area_m2: d.area_m2 ?? 0,
+          pixel_count: d.pixel_count,
+          area_ratio: d.area_ratio,
+        });
+      }
+    }
+    return Array.from(grouped.values()).sort((a, b) => b.area_m2 - a.area_m2);
+  }, [activePair]);
+
+  if (!currentMissionId || missions.length < 2) {
     return (
-      <div className="flex h-full items-center justify-center p-6 text-center text-sm text-slate-500 dark:text-slate-400">
-        Belum ada misi untuk dibandingkan secara multi-temporal. Jalankan simulasi atau unggah 2 misi terlebih dahulu.
+      <div className="flex h-full items-center justify-center p-6 text-center text-sm text-slate-600 dark:text-slate-400">
+        {missions.length === 0
+          ? "Belum ada misi untuk dibandingkan secara multi-temporal. Jalankan simulasi atau unggah 2 misi terlebih dahulu."
+          : "Dibutuhkan minimal 2 misi berbeda (Baseline t₀ dan Pasca-Kejadian t₁) untuk menjalankan perbandingan Before–After."}
       </div>
     );
   }
-
-  const activePair: ChangePairItem | undefined = changes?.pairs[selectedPairIdx];
   const beforeUrl = activePair
     ? imageLayer === "raw"
       ? activePair.warped_before_raw_url ?? activePair.before_raw_img_url ?? activePair.before_img_url
@@ -181,11 +213,13 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
               onChange={(e) => setBaselineId(e.target.value)}
               className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-posko-border dark:bg-posko-bg dark:text-slate-100"
             >
-              {missions.map((m) => (
-                <option key={m.mission_id} value={m.mission_id}>
-                  {m.name} ({m.mission_id.slice(-6)}) — {m.location_name.slice(0, 30)}
-                </option>
-              ))}
+              {missions
+                .filter((m) => m.mission_id !== currentMissionId)
+                .map((m) => (
+                  <option key={m.mission_id} value={m.mission_id}>
+                    {m.name} ({m.mission_id.slice(-6)}) — {m.location_name.slice(0, 30)}
+                  </option>
+                ))}
             </select>
           </div>
         </div>
@@ -208,15 +242,27 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
               ref={containerRef}
               onPointerDown={(e) => {
                 isDraggingRef.current = true;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Safe fallback in synthetic test environments
+                }
                 updateSplitFromClientX(e.clientX);
               }}
               onPointerMove={(e) => {
                 if (isDraggingRef.current) updateSplitFromClientX(e.clientX);
               }}
-              onPointerUp={() => {
+              onPointerUp={(e) => {
                 isDraggingRef.current = false;
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Non-fatal
+                }
               }}
-              onPointerLeave={() => {
+              onPointerCancel={() => {
                 isDraggingRef.current = false;
               }}
               className="relative aspect-video w-full select-none overflow-hidden rounded-xl border border-slate-300 bg-posko-bg touch-none dark:border-posko-border"
@@ -228,6 +274,7 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
                 width={640}
                 height={360}
                 decoding="async"
+                onError={() => setImageLoadFailed(true)}
                 className="pointer-events-none h-full w-full object-cover"
               />
 
@@ -241,9 +288,15 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
                   width={640}
                   height={360}
                   decoding="async"
+                  onError={() => setImageLoadFailed(true)}
                   className="h-full w-full object-cover"
                 />
               </div>
+              {imageLoadFailed ? (
+                <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-md border border-amber-500/60 bg-slate-950/90 px-3 py-1.5 text-xs text-amber-200">
+                  Sebagian citra keyframe gagal dimuat. Coba beralih antara mode &ldquo;Overlay AI&rdquo; dan &ldquo;Foto Asli&rdquo;.
+                </div>
+              ) : null}
 
               <div
                 className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow"
@@ -255,7 +308,13 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
               </div>
 
               <span className="absolute left-3 top-3 rounded bg-slate-950/85 px-2 py-0.5 text-[11px] font-semibold text-white">
-                SEBELUM (t₀{activePair.warped_before_overlay_url ? " · Ter-warp" : ""})
+                SEBELUM (t₀
+                {(imageLayer === "raw"
+                  ? activePair.warped_before_raw_url
+                  : activePair.warped_before_overlay_url)
+                  ? " · Ter-warp"
+                  : ""}
+                )
               </span>
               <span className="absolute right-3 top-3 rounded bg-teal-900/90 px-2 py-0.5 text-[11px] font-semibold text-white">
                 SESUDAH (t₁)
@@ -270,6 +329,7 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
                 max={100}
                 value={splitPct}
                 aria-label="Geser perbandingan Before-After"
+                aria-valuetext={`${splitPct}% Sesudah`}
                 onChange={(e) => setSplitPct(Number(e.target.value))}
                 className="h-2 w-full cursor-pointer accent-teal-700"
               />
@@ -283,7 +343,7 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
           {/* Right Panel: Alignment Status & Delta Findings */}
           <div className="flex flex-col gap-3 rounded-xl border border-slate-300 bg-white p-4 dark:border-posko-border dark:bg-posko-surface">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                 Status Homografi
               </span>
               {activePair.alignment_status === "ALIGNED" ? (
@@ -299,13 +359,13 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
 
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-posko-bg">
-                <div className="text-slate-500">Jarak GPS</div>
+                <div className="text-slate-600 dark:text-slate-400">Jarak GPS</div>
                 <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                   {activePair.distance_m.toFixed(1)} m
                 </div>
               </div>
               <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-posko-bg">
-                <div className="text-slate-500">Detektor Fitur</div>
+                <div className="text-slate-600 dark:text-slate-400">Detektor Fitur</div>
                 <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                   {activePair.detector_used}
                 </div>
@@ -317,32 +377,37 @@ export function BeforeAfterPage({ missions, currentMissionId }: BeforeAfterPageP
                 Fitur visual antar frame tidak mencukupi (&lt; 15 inliers). Sistem secara jujur menandai{" "}
                 <strong>UNALIGNED</strong> dan tidak mengarang peta perubahan.
               </p>
-            ) : activePair.deltas.length === 0 ? (
+            ) : aggregatedDeltas.length === 0 ? (
               <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-posko-bg dark:text-slate-400">
                 Tidak terdeteksi perubahan bahaya baru yang signifikan pada pasangan keyframe ini.
               </p>
             ) : (
               <ul className="space-y-2">
-                {activePair.deltas.map((d, idx) => {
+                {aggregatedDeltas.map((d) => {
                   const meta = DELTA_LABELS[d.change_type] ?? {
                     label: d.change_type,
                     color: "#EA580C",
                   };
                   const areaDisplay =
-                    d.area_m2 !== undefined && d.area_m2 > 0
+                    d.area_m2 > 0
                       ? `${d.area_m2.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m²`
                       : `${d.pixel_count.toLocaleString("id-ID")} px`;
                   return (
                     <li
-                      key={`${d.change_type}-${idx}`}
+                      key={d.change_type}
                       className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-2.5 text-xs dark:border-posko-border"
                     >
-                      <span className="flex items-center gap-2 font-medium text-slate-900 dark:text-slate-100">
+                      <span className="flex min-w-0 items-center gap-2 font-medium text-slate-900 dark:text-slate-100">
                         <span
                           className="h-2.5 w-2.5 shrink-0 rounded-full"
                           style={{ backgroundColor: meta.color }}
                         />
-                        {meta.label}
+                        <span className="truncate">{meta.label}</span>
+                        {d.count > 1 ? (
+                          <span className="shrink-0 rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                            {d.count} zona
+                          </span>
+                        ) : null}
                       </span>
                       <span className="shrink-0 font-mono text-slate-700 dark:text-slate-300">
                         +{areaDisplay} ({(d.area_ratio * 100).toFixed(1)}%)

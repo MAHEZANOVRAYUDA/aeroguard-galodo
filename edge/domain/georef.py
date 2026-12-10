@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 import cv2
 import numpy as np
 from pyproj import Transformer
+from shapely import STRtree
 from shapely.geometry import Polygon as ShapelyPolygon
 from shapely.ops import unary_union
 
@@ -142,6 +143,47 @@ class ConsolidatedHazardZone:
     review_status: str
     source_count: int
     member_poly_ids: tuple[str, ...]
+    geometry_type: Literal["Polygon", "MultiPolygon"] = "Polygon"
+    coordinates_wgs84: list[Any] = field(default_factory=list)
+
+
+def _utm_ring_to_wgs84(coords: Sequence[tuple[float, float]]) -> list[list[float]]:
+    ring: list[list[float]] = []
+    for easting, northing in coords:
+        lon, lat = _UTM47S_TO_WGS84.transform(float(easting), float(northing))
+        ring.append([round(float(lon), 7), round(float(lat), 7)])
+    if ring and ring[0] != ring[-1]:
+        ring.append(ring[0])
+    return ring
+
+
+def _utm_polygon_to_wgs84_rings(poly: ShapelyPolygon) -> list[list[list[float]]]:
+    rings: list[list[list[float]]] = [_utm_ring_to_wgs84(list(poly.exterior.coords))]
+    for interior in poly.interiors:
+        hole_ring = _utm_ring_to_wgs84(list(interior.coords))
+        if len(hole_ring) >= 4:
+            rings.append(hole_ring)
+    return rings
+
+
+def _utm_geom_to_geojson_wgs84(
+    geom: Any,
+) -> tuple[Literal["Polygon", "MultiPolygon"], list[Any], list[list[float]]] | None:
+    if geom.geom_type == "Polygon":
+        rings = _utm_polygon_to_wgs84_rings(geom)
+        return "Polygon", rings, rings[0]
+    if geom.geom_type == "MultiPolygon":
+        polys = [g for g in geom.geoms if not g.is_empty and g.area > 0.0]
+        if not polys:
+            return None
+        if len(polys) == 1:
+            rings = _utm_polygon_to_wgs84_rings(polys[0])
+            return "Polygon", rings, rings[0]
+        largest = max(polys, key=lambda g: g.area)
+        largest_ext = _utm_ring_to_wgs84(list(largest.exterior.coords))
+        multi_coords = [_utm_polygon_to_wgs84_rings(g) for g in polys]
+        return "MultiPolygon", multi_coords, largest_ext
+    return None
 
 
 def consolidate_hazard_polygons(
@@ -151,8 +193,8 @@ def consolidate_hazard_polygons(
 ) -> list[ConsolidatedHazardZone]:
     """Merge overlapping same-class, same-review-status polygons into clean spatial zones.
 
-    Prevents displaying 5x-10x stacked duplicate polygons from consecutive keyframes
-    while computing exact union area in UTM 47S (EPSG:32747).
+    Uses Shapely STRtree spatial indexing (avoiding O(N^2) pairwise checks) and preserves
+    both Polygon interior holes and MultiPolygon geometries so area_m2 matches geometry exactly.
     """
     grouped: dict[tuple[str, str], list[tuple[HazardPolygon, ShapelyPolygon]]] = {}
     for poly in polygons:
@@ -185,6 +227,7 @@ def consolidate_hazard_polygons(
             shp.buffer(merge_tolerance_m) if merge_tolerance_m > 0.0 else shp
             for _p, shp in entries
         ]
+        tree = STRtree(test_geoms)
 
         for start in range(n):
             if visited[start]:
@@ -195,11 +238,11 @@ def consolidate_hazard_polygons(
             while queue:
                 idx = queue.pop()
                 comp_indices.append(idx)
-                g_cur = test_geoms[idx]
-                for nxt in range(n):
-                    if not visited[nxt] and g_cur.intersects(test_geoms[nxt]):
-                        visited[nxt] = True
-                        queue.append(nxt)
+                for nxt in tree.query(test_geoms[idx], predicate="intersects"):
+                    nxt_i = int(nxt)
+                    if not visited[nxt_i]:
+                        visited[nxt_i] = True
+                        queue.append(nxt_i)
 
             members = [entries[i][0] for i in comp_indices]
             member_shps = [entries[i][1] for i in comp_indices]
@@ -210,20 +253,10 @@ def consolidate_hazard_polygons(
                 merged_utm = merged_utm.buffer(0)
 
             area_m2 = round(float(merged_utm.area), 2)
-            if merged_utm.geom_type == "Polygon":
-                hull_poly = merged_utm
-            elif merged_utm.geom_type == "MultiPolygon":
-                hull_poly = max(merged_utm.geoms, key=lambda g: g.area)
-            else:
+            converted = _utm_geom_to_geojson_wgs84(merged_utm)
+            if converted is None:
                 continue
-
-            ext_coords = list(hull_poly.exterior.coords)
-            wgs84_ring: list[list[float]] = []
-            for easting, northing in ext_coords:
-                lon, lat = _UTM47S_TO_WGS84.transform(float(easting), float(northing))
-                wgs84_ring.append([round(float(lon), 7), round(float(lat), 7)])
-            if wgs84_ring and wgs84_ring[0] != wgs84_ring[-1]:
-                wgs84_ring.append(wgs84_ring[0])
+            geom_type, coords_wgs84, wgs84_ring = converted
 
             centroid_utm = merged_utm.centroid
             c_lon, c_lat = _UTM47S_TO_WGS84.transform(float(centroid_utm.x), float(centroid_utm.y))
@@ -232,9 +265,16 @@ def consolidate_hazard_polygons(
             weighted_conf = sum(m.confidence_cal * max(m.area_m2, 0.01) for m in members) / total_weight
 
             intersects_road = any(m.intersects_road for m in members)
-            road_name = primary.road_name
-            if not road_name:
-                road_name = next((m.road_name for m in members if m.road_name), None)
+            unique_roads: list[str] = []
+            for candidate_road in [primary.road_name, *(m.road_name for m in members)]:
+                if candidate_road and candidate_road not in unique_roads:
+                    unique_roads.append(candidate_road)
+            if len(unique_roads) > 1:
+                road_name: str | None = f"{unique_roads[0]} (+{len(unique_roads) - 1} ruas)"
+            elif unique_roads:
+                road_name = unique_roads[0]
+            else:
+                road_name = None
 
             zones.append(
                 ConsolidatedHazardZone(
@@ -251,6 +291,8 @@ def consolidate_hazard_polygons(
                     review_status=primary.review_status,
                     source_count=len(members),
                     member_poly_ids=tuple(m.poly_id for m in members),
+                    geometry_type=geom_type,
+                    coordinates_wgs84=coords_wgs84,
                 )
             )
 

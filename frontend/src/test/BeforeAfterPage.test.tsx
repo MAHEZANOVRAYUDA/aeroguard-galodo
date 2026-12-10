@@ -118,4 +118,37 @@ describe("BeforeAfterPage (Task 15)", () => {
     });
     expect(spy).toHaveBeenCalledTimes(2);
   });
+
+  it("transitions safely from 1 mission to 2 missions without React hooks violation", async () => {
+    vi.restoreAllMocks();
+    vi.spyOn(apiClient, "getMissionChanges").mockResolvedValue({
+      mission_id: "MSN-NEW-01",
+      baseline_mission_id: "MSN-BASE-00",
+      total_pairs: 1,
+      aligned_pairs: 1,
+      pairs: [
+        {
+          baseline_frame_id: "FRM-001",
+          current_frame_id: "FRM-101",
+          distance_m: 1.2,
+          alignment_status: "ALIGNED",
+          detector_used: "AKAZE",
+          inliers: 40,
+          before_img_url: "/api/v1/media/MSN-BASE-00/overlay/f1.jpg",
+          after_img_url: "/api/v1/media/MSN-NEW-01/overlay/f1.jpg",
+          deltas: [],
+        },
+      ],
+    });
+
+    const { rerender } = render(
+      <BeforeAfterPage missions={[MOCK_MISSIONS[0]]} currentMissionId="MSN-NEW-01" />
+    );
+    expect(screen.getByText(/Dibutuhkan minimal 2 misi berbeda/i)).toBeInTheDocument();
+
+    rerender(<BeforeAfterPage missions={MOCK_MISSIONS} currentMissionId="MSN-NEW-01" />);
+    await waitFor(() => {
+      expect(screen.getByText(/ALIGNED \(40 inliers\)/i)).toBeInTheDocument();
+    });
+  });
 });

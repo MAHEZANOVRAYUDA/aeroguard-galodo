@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from edge.domain.entities import (
@@ -57,6 +57,15 @@ class MissionRepository(ABC):
         """List missions ordered by most recent ingestion first."""
 
     @abstractmethod
+    def list_missions_with_media(
+        self,
+        status: MissionStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[tuple[Mission, str | None]]:
+        """List missions joined with primary video_path in a single query (eliminates N+1)."""
+
+    @abstractmethod
     def count_missions(self, status: MissionStatus | None = None) -> int:
         """Return total number of missions matching optional status filter."""
 
@@ -103,6 +112,10 @@ class MissionRepository(ABC):
     @abstractmethod
     def save_operator_review(self, review: OperatorReview) -> None:
         """Persist a human-in-the-loop review, update polygon status, and recalculate mission KPIs."""
+
+    @abstractmethod
+    def save_operator_reviews_batch(self, reviews: Sequence[OperatorReview]) -> None:
+        """Persist multiple operator reviews in a single atomic transaction and recalculate KPIs once."""
 
     @abstractmethod
     def record_telemetry(self, telemetry: SystemTelemetry) -> int:

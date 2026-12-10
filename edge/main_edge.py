@@ -417,6 +417,9 @@ class EdgePipeline:
             pass
         finally:
             watcher.stop()
+            self._dem.close()
+            if hasattr(self._engine, "close"):
+                self._engine.close()
 
 
 def main() -> None:

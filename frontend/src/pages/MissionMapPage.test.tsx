@@ -253,4 +253,52 @@ describe("MissionMapPage — 6 UI States Matrix", () => {
     await user.click(screen.getByRole("button", { name: /^OK \(0\)$/i }));
     expect(screen.getByText(/Tidak ada zona temuan pada filter ini/i)).toBeInTheDocument();
   });
+
+  it("8. Accessible ModalDialog: Escape closes upload modal and inline errors keep modal open", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    vi.spyOn(apiClient, "getSystemHealth").mockResolvedValue(MOCK_HEALTH);
+    vi.spyOn(apiClient, "listMissions").mockResolvedValue(MOCK_MISSIONS);
+    vi.spyOn(apiClient, "getMissionGeoJson").mockResolvedValue(MOCK_GEOJSON);
+    vi.spyOn(apiClient, "getMissionKeyframes").mockResolvedValue(MOCK_KEYFRAMES);
+    vi.spyOn(apiClient, "uploadMission").mockRejectedValue(
+      new ApiProblemClientError({
+        type: "https://aeroguard.local/problems/duplicate-media",
+        title: "Video Drone Duplikat",
+        status: 409,
+        detail: "Rekaman video ini sudah pernah diproses sebelumnya.",
+        instance: "/api/v1/missions/upload",
+      })
+    );
+
+    render(<MissionMapPage />);
+    await screen.findByText(/Simulasi Lembah Anai/i);
+
+    // Open Upload modal
+    await user.click(screen.getByRole("button", { name: /Unggah Video/i }));
+    expect(
+      screen.getByRole("dialog", { name: /Unggah Rekaman Video Drone dan Telemetri SRT/i })
+    ).toBeInTheDocument();
+
+    // Press Escape -> modal closes cleanly (WCAG 2.1 AA)
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("dialog", { name: /Unggah Rekaman Video Drone dan Telemetri SRT/i })
+    ).not.toBeInTheDocument();
+
+    // Re-open, select files, submit failing upload -> modal stays open with inline RFC 7807 error
+    await user.click(screen.getByRole("button", { name: /Unggah Video/i }));
+    const videoInput = screen.getByLabelText(/File Video Drone/i);
+    const srtInput = screen.getByLabelText(/File Telemetri GPS Pendamping/i);
+    await user.upload(videoInput, new File(["mp4"], "flight.mp4", { type: "video/mp4" }));
+    await user.upload(srtInput, new File(["srt"], "flight.srt", { type: "text/plain" }));
+    const submitBtn = screen.getByRole("button", { name: /Proses ke Peta/i });
+    expect(submitBtn).toBeEnabled();
+    await user.click(submitBtn);
+    expect(apiClient.uploadMission).toHaveBeenCalledTimes(1);
+
+    expect(await screen.findByText(/Video Drone Duplikat/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("dialog", { name: /Unggah Rekaman Video Drone dan Telemetri SRT/i })
+    ).toBeInTheDocument();
+  });
 });

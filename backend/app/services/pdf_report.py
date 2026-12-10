@@ -60,6 +60,10 @@ def generate_mission_sitrep_pdf(
     polygons: Sequence[HazardPolygon],
     *,
     keyframes: Sequence[Keyframe] = (),
+    model_version: str = "unknown",
+    temperature: float = 1.0,
+    is_mvp_stub: bool = False,
+    camera_calibrated: bool = False,
 ) -> bytes:
     """Render an offline A4 Situation Report (Sitrep) PDF for BPBD / Posko Lapangan."""
     buffer = io.BytesIO()
@@ -138,21 +142,35 @@ def generate_mission_sitrep_pdf(
     rejected_cnt = sum(1 for z in zones if z.review_status == "rejected")
     pending_cnt = len(zones) - confirmed_cnt - rejected_cnt
 
+    provenance_notes = []
+    if is_mvp_stub:
+        provenance_notes.append("MODEL AKTIF MASIH MVP STUB (BELUM TERLATIH) — HANYA UNTUK UJI SISTEM")
+    if not camera_calibrated:
+        provenance_notes.append("Parameter kamera nominal (belum kalibrasi papan catur fisik)")
+    extra_notice = f" | {' ; '.join(provenance_notes)}" if provenance_notes else ""
+
     story = [
         Paragraph("LAPORAN SITUASI KEBENCANAAN (SITREP) — AEROGUARD-GALODO", title_style),
         Paragraph(
             f"Sistem Pemetaan Cepat UAV Edge-AI Offline Sumatera Barat | Dicetak: {now_wib}",
             subtitle_style,
         ),
-        Paragraph(f"<b>PERHATIAN:</b> {xml_escape(DEFAULT_DISCLAIMER)}.", disclaimer_style),
+        Paragraph(
+            f"<b>PERHATIAN:</b> {xml_escape(DEFAULT_DISCLAIMER)}{xml_escape(extra_notice)}.",
+            disclaimer_style,
+        ),
         Spacer(1, 8),
         Paragraph("1. Identitas & Ringkasan Misi Survei", section_style),
     ]
+
+    model_label = f"{model_version} (T={temperature:.2f}{', STUB' if is_mvp_stub else ''})"
+    cam_label = "Terkalibrasi Fisik" if camera_calibrated else "Nominal DJI (Belum Kalibrasi)"
 
     meta_table_data = [
         [p_bold("ID Misi"), p_cell(mission.mission_id), p_bold("Status Misi"), p_cell(mission.status)],
         [p_bold("Lokasi Survei"), p_cell(mission.location_name), p_bold("Mode Terbang"), p_cell(mission.flight_mode.upper())],
         [p_bold("Waktu Rekam"), p_cell(_format_wib(mission.recorded_at)), p_bold("Waktu Ingest"), p_cell(_format_wib(mission.ingested_at))],
+        [p_bold("Versi Model AI"), p_cell(model_label), p_bold("Kalibrasi Kamera"), p_cell(cam_label)],
         [
             p_bold("Luas Banjir / Galodo"),
             p_cell(f"{mission.total_flood_m2:,.1f} m² ({mission.total_flood_m2 / 10000:.2f} Ha)"),

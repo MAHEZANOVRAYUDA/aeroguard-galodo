@@ -245,3 +245,83 @@ def test_export_split_manifest_writes_remapped_masks_and_json(tmp_path: Path) ->
             exported_mask = cv2.imread(str(mf), cv2.IMREAD_GRAYSCALE)
             assert exported_mask is not None
             assert set(np.unique(exported_mask).tolist()).issubset({0, 2, 5})
+
+
+def test_remap_mask_uav_landslide_thresholds_antialiased_grayscale() -> None:
+    """Anti-aliased GVLM binary masks (0..255) must threshold >=128 to class 3, not collapse to 0."""
+    config = load_class_config(CLASSES_YAML)
+    src = np.array([[0, 50, 127], [128, 200, 255]], dtype=np.uint8)
+    remapped = remap_mask(src, "uav_landslide", config, strict=False)
+    expected = np.array([[0, 0, 0], [3, 3, 3]], dtype=np.uint8)
+    np.testing.assert_array_equal(remapped, expected)
+
+
+def test_export_split_manifest_computes_class_weights_from_train_only(tmp_path: Path) -> None:
+    """val/test masks must never leak into pixel_distribution or recommended_class_weights."""
+    config = load_class_config(CLASSES_YAML)
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+
+    samples: list[DatasetSample] = []
+    # 2 train locations (only class 0 & 2), 1 val location (heavy class 3), 1 test location (heavy class 4)
+    specs = [
+        ("loc_tr1", 2),
+        ("loc_tr2", 2),
+        ("loc_va1", 3),
+        ("loc_te1", 4),
+    ]
+    for loc, src_cls in specs:
+        img_path = raw_dir / f"{loc}.png"
+        mask_path = raw_dir / f"{loc}_mask.png"
+        cv2.imwrite(str(img_path), np.full((8, 8, 3), 100, dtype=np.uint8))
+        mask = np.zeros((8, 8), dtype=np.uint8)
+        if src_cls == 2:
+            # FloodNet: 3 -> 2 (flood_galodo)
+            mask[:, :] = 3
+        elif src_cls == 3:
+            # FloodNet: 1 -> 5 (affected_structure)
+            mask[:, :] = 1
+        elif src_cls == 4:
+            # FloodNet: 5 -> 1 (normal_water)
+            mask[:, :] = 5
+        cv2.imwrite(str(mask_path), mask)
+        samples.append(DatasetSample(loc, "floodnet", loc, img_path, mask_path))
+
+    splits = {
+        "train": samples[:2],
+        "val": [samples[2]],
+        "test": [samples[3]],
+    }
+    summary = export_split_manifest(splits, tmp_path / "out", config)
+    dist = summary["pixel_distribution"]
+    # Class 5 (val) and Class 1 (test) must have 0 pixels in train-only distribution
+    assert dist["5"]["pixels"] == 0
+    assert dist["1"]["pixels"] == 0
+    assert dist["2"]["pixels"] > 0
+
+
+def test_export_split_manifest_rejects_image_mask_dimension_mismatch(tmp_path: Path) -> None:
+    config = load_class_config(CLASSES_YAML)
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    img_path = raw_dir / "a.png"
+    mask_path = raw_dir / "a_mask.png"
+    cv2.imwrite(str(img_path), np.zeros((16, 16, 3), dtype=np.uint8))
+    cv2.imwrite(str(mask_path), np.zeros((8, 8), dtype=np.uint8))
+
+    splits = {
+        "train": [DatasetSample("a", "floodnet", "loc_a", img_path, mask_path)],
+        "val": [],
+        "test": [],
+    }
+    with pytest.raises(ValueError, match="dimension mismatch|shape"):
+        export_split_manifest(splits, tmp_path / "out", config)
+
+
+def test_infer_location_id_handles_numeric_stems_via_bucket() -> None:
+    """Consecutive numeric drone frames (e.g. 10165.jpg, 10166.jpg) should group together, not leak."""
+    loc1 = infer_location_id("10165.jpg", "floodnet")
+    loc2 = infer_location_id("10166.jpg", "floodnet")
+    loc3 = infer_location_id("20500.jpg", "floodnet")
+    assert loc1 == loc2
+    assert loc1 != loc3
